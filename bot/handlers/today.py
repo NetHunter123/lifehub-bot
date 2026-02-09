@@ -47,6 +47,17 @@ async def cmd_today(message: Message, sort_mode: str = 'time'):
     
     if not schedule['timeline']:
         text = f"📅 <b>СЬОГОДНІ</b> — {weekday}, {date_str}\n\n{uk.TODAY['empty']}"
+        
+        # Додаємо інфо про цілі навіть на порожньому dashboard
+        goals = await queries.get_all_goals(user_id, status='active')
+        goals = [g for g in goals if g['goal_type'] in ('project', 'target', 'metric')]
+        if goals:
+            text += "\n\n🎯 <b>Активні цілі:</b>\n"
+            for g in goals[:5]:
+                progress = g.get('progress', 0)
+                emoji = {'project': '📁', 'target': '🎯', 'metric': '📊'}.get(g['goal_type'], '📌')
+                text += f"  {emoji} {g['title']} — {progress}%\n"
+        
         await message.answer(text, parse_mode="HTML", reply_markup=kb.get_today_keyboard())
         return
     
@@ -72,6 +83,16 @@ async def cmd_today(message: Message, sort_mode: str = 'time'):
     
     percent = int(done_count / total_count * 100) if total_count > 0 else 0
     text += f"\n{uk.TODAY['progress'].format(done=done_count, total=total_count, percent=percent)}"
+    
+    # Додаємо секцію активних цілей
+    goals = await queries.get_all_goals(user_id, status='active')
+    goals = [g for g in goals if g['goal_type'] in ('project', 'target', 'metric')]
+    if goals:
+        text += "\n\n🎯 <b>Цілі:</b>\n"
+        for g in goals[:5]:
+            progress = g.get('progress', 0)
+            emoji = {'project': '📁', 'target': '🎯', 'metric': '📊'}.get(g['goal_type'], '📌')
+            text += f"  {emoji} {g['title']} — {progress}%\n"
     
     await message.answer(
         text,

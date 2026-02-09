@@ -29,9 +29,10 @@ class TaskCreation(StatesGroup):
 class TaskEdit(StatesGroup):
     """Редагування задачі."""
     select_field = State()    # Вибір поля для редагування
-    new_value = State()       # Введення нового значення
-    new_deadline = State()  # Введення нової дати
-    new_time = State()      # Введення нового часу
+    new_title = State()       # Введення нової назви
+    new_value = State()       # Введення нового значення (загальне)
+    new_deadline = State()    # Введення нової дати
+    new_time = State()        # Введення нового часу
 
 # ╔════════════════════════════════════════════════════════════════════════════╗
 # ║                              GOALS                                           ║

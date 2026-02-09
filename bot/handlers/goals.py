@@ -6,37 +6,29 @@ LifeHub Bot v4.0
 Goals тут: тільки project, target, metric.
 """
 
-# from datetime import date, timedelta
-# from aiogram import Router, F
-# from aiogram.types import Message, CallbackQuery
-# from aiogram.filters import Command
-# from aiogram.fsm.context import FSMContext
-#
-# from bot.database import queries
-# from bot.states.states import GoalCreation, GoalEntry
-# from bot.keyboards import goals as kb
-# from bot.keyboards.reply import get_main_menu, get_cancel_keyboard, get_skip_cancel_keyboard
-# from bot.locales import uk
-#
-#
-# router = Router()
-
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import aiosqlite
 from aiogram import Router, F
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import Message, CallbackQuery
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 
+# Старий код (створення, перегляд, видалення)
+from bot.database import queries
+from bot.states.states import GoalCreation, GoalEdit, GoalEntry
+from bot.keyboards import goals as kb
+from bot.keyboards.reply import get_main_menu, get_cancel_keyboard, get_skip_cancel_keyboard
+from bot.locales import uk, get_locale
+
+# Новий код (edit handlers) — db-варіанти функцій
 from bot.config import DATABASE_PATH
-from bot.states import GoalEdit
-from bot.locales import get_locale
 from bot.database.queries import (
-    get_goal_by_id,
-    get_all_goals,
-    get_goals_by_type,
-    update_goal,
+    get_goal_by_id_db as get_goal_by_id_direct,
+    get_all_goals_db as get_all_goals_direct,
+    get_goals_by_type_db as get_goals_by_type_direct,
+    update_goal_db as update_goal_direct,
 )
 from bot.keyboards.goals import (
     get_goal_edit_keyboard,
@@ -45,6 +37,8 @@ from bot.keyboards.goals import (
     get_goal_view_keyboard,
     get_deadline_goal_keyboard,
 )
+
+router = Router()
 
 DATE_PATTERN = re.compile(r'^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?$')
 RANGE_PATTERN = re.compile(r'^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$')
@@ -64,9 +58,13 @@ async def cmd_goals(message: Message):
     goals = [g for g in goals if g['goal_type'] in ('project', 'target', 'metric')]
     
     if not goals:
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Додати ціль", callback_data="goal:add")
         await message.answer(
             f"{uk.GOALS['title_all']}\n\n{uk.GOALS['empty']}",
-            parse_mode="HTML"
+            parse_mode="HTML",
+            reply_markup=builder.as_markup()
         )
         return
     
@@ -667,14 +665,15 @@ async def callback_goals_filter(callback: CallbackQuery, state: FSMContext) -> N
     Callback: goals:filter:{filter_type}
     """
     filter_type = callback.data.split(":")[2]  # active, completed, all
+    user_id = callback.from_user.id
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
         if filter_type == "active":
-            goals = await get_all_goals(db, user_id=1, is_completed=False)
+            goals = await get_all_goals_direct(db, user_id=user_id, is_completed=False)
         elif filter_type == "completed":
-            goals = await get_all_goals(db, user_id=1, is_completed=True)
+            goals = await get_all_goals_direct(db, user_id=user_id, is_completed=True)
         else:  # all
-            goals = await get_all_goals(db, user_id=1, is_completed=None)
+            goals = await get_all_goals_direct(db, user_id=user_id, is_completed=None)
 
     locale = get_locale('uk')
 
@@ -729,7 +728,7 @@ async def callback_goal_edit(callback: CallbackQuery, state: FSMContext) -> None
     goal_id = int(callback.data.split(":")[2])
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        goal = await get_goal_by_id(db, goal_id)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     if not goal:
         await callback.answer("❌ Ціль не знайдено", show_alert=True)
@@ -795,7 +794,7 @@ async def callback_goal_edit_field(callback: CallbackQuery, state: FSMContext) -
 
     elif field == "tags":
         async with aiosqlite.connect(DATABASE_PATH) as db:
-            goal = await get_goal_by_id(db, goal_id)
+            goal = await get_goal_by_id_direct(db, goal_id)
 
         current_tags = goal.get('domain_tags', '').split(',') if goal.get('domain_tags') else []
         current_tags = [t.strip() for t in current_tags if t.strip()]
@@ -862,8 +861,8 @@ async def callback_goal_set_deadline(callback: CallbackQuery, state: FSMContext)
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
         deadline_str = new_deadline.isoformat() if new_deadline else None
-        await update_goal(db, goal_id, deadline=deadline_str)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, deadline=deadline_str)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await callback.answer(locale.GOALS['edit_saved'], show_alert=False)
     await _show_goal_view(callback.message, goal, locale)
@@ -908,8 +907,8 @@ async def callback_goal_save_tags(callback: CallbackQuery, state: FSMContext) ->
     tags_str = ','.join(selected_tags) if selected_tags else None
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, domain_tags=tags_str)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, domain_tags=tags_str)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     locale = get_locale('uk')
     await callback.answer(locale.GOALS['edit_saved'], show_alert=False)
@@ -926,8 +925,8 @@ async def callback_goal_restore(callback: CallbackQuery) -> None:
     goal_id = int(callback.data.split(":")[2])
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, is_completed=False)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, is_completed=False)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     locale = get_locale('uk')
     await callback.answer(locale.GOALS['marked_active'], show_alert=False)
@@ -957,8 +956,8 @@ async def goal_edit_new_title(message: Message, state: FSMContext) -> None:
         return
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, title=new_title)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, title=new_title)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await message.answer(locale.GOALS['edit_saved'])
     await _show_goal_view_message(message, goal, locale)
@@ -982,8 +981,8 @@ async def goal_edit_new_description(message: Message, state: FSMContext) -> None
         new_description = None
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, description=new_description)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, description=new_description)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await message.answer(locale.GOALS['edit_saved'])
     await _show_goal_view_message(message, goal, locale)
@@ -1020,8 +1019,8 @@ async def goal_edit_new_deadline(message: Message, state: FSMContext) -> None:
         return
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, deadline=new_date.isoformat())
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, deadline=new_date.isoformat())
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await message.answer(locale.GOALS['edit_saved'])
     await _show_goal_view_message(message, goal, locale)
@@ -1047,8 +1046,8 @@ async def goal_edit_new_target(message: Message, state: FSMContext) -> None:
         return
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, target_value=new_target)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, target_value=new_target)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await message.answer(locale.GOALS['edit_saved'])
     await _show_goal_view_message(message, goal, locale)
@@ -1082,8 +1081,8 @@ async def goal_edit_new_range(message: Message, state: FSMContext) -> None:
         return
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, target_min=target_min, target_max=target_max)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, target_min=target_min, target_max=target_max)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await message.answer(locale.GOALS['edit_saved'])
     await _show_goal_view_message(message, goal, locale)
@@ -1107,8 +1106,8 @@ async def goal_edit_new_unit(message: Message, state: FSMContext) -> None:
         new_unit = None
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal(db, goal_id, unit=new_unit)
-        goal = await get_goal_by_id(db, goal_id)
+        await update_goal_direct(db, goal_id, unit=new_unit)
+        goal = await get_goal_by_id_direct(db, goal_id)
 
     await message.answer(locale.GOALS['edit_saved'])
     await _show_goal_view_message(message, goal, locale)

@@ -1341,3 +1341,116 @@ async def get_today_schedule(user_id: int) -> Dict[str, Any]:
     schedule['timeline'] = timeline
     
     return schedule
+
+
+# ╔════════════════════════════════════════════════════════════════════════════╗
+# ║              DB-WRAPPER FUNCTIONS (для edit handlers)                         ║
+# ║  Ці функції приймають db з'єднання ззовні, а не створюють своє.              ║
+# ║  Використовуються новими edit handlers, які керують з'єднаннями самі.        ║
+# ╚════════════════════════════════════════════════════════════════════════════╝
+
+import aiosqlite
+
+
+async def get_goal_by_id_db(db, goal_id: int) -> Optional[Dict[str, Any]]:
+    """Отримати ціль за ID через зовнішнє db з'єднання."""
+    db.row_factory = aiosqlite.Row
+    cursor = await db.execute(
+        "SELECT * FROM goals WHERE id = ?",
+        (goal_id,)
+    )
+    row = await cursor.fetchone()
+    return _parse_goal(row) if row else None
+
+
+async def update_goal_db(db, goal_id: int, **kwargs) -> bool:
+    """Оновити поля цілі через зовнішнє db з'єднання."""
+    if not kwargs:
+        return False
+
+    if 'domain_tags' in kwargs and isinstance(kwargs['domain_tags'], list):
+        kwargs['domain_tags'] = json.dumps(kwargs['domain_tags'])
+
+    fields = ", ".join(f"{key} = ?" for key in kwargs.keys())
+    values = list(kwargs.values()) + [goal_id]
+
+    cursor = await db.execute(
+        f"UPDATE goals SET {fields} WHERE id = ?",
+        values
+    )
+    await db.commit()
+    return cursor.rowcount > 0
+
+
+async def get_all_goals_db(
+    db, user_id: int, status: str = None, is_completed: bool = None
+) -> List[Dict[str, Any]]:
+    """
+    Отримати всі цілі через зовнішнє db з'єднання.
+    
+    Підтримує фільтрацію:
+    - status='active'/'completed' — прямий фільтр
+    - is_completed=True/False/None — для edit handlers
+    """
+    db.row_factory = aiosqlite.Row
+
+    # Визначаємо фільтр
+    if is_completed is True:
+        status = 'completed'
+    elif is_completed is False:
+        status = 'active'
+
+    if status:
+        cursor = await db.execute(
+            """
+            SELECT * FROM goals 
+            WHERE user_id = ? AND status = ?
+            ORDER BY goal_type, created_at DESC
+            """,
+            (user_id, status)
+        )
+    else:
+        cursor = await db.execute(
+            """
+            SELECT * FROM goals 
+            WHERE user_id = ?
+            ORDER BY status, goal_type, created_at DESC
+            """,
+            (user_id,)
+        )
+    rows = await cursor.fetchall()
+    return [_parse_goal(row) for row in rows]
+
+
+async def get_goals_by_type_db(
+    db, user_id: int, goal_type: str, status: str = 'active'
+) -> List[Dict[str, Any]]:
+    """Отримати цілі за типом через зовнішнє db з'єднання."""
+    db.row_factory = aiosqlite.Row
+    cursor = await db.execute(
+        """
+        SELECT * FROM goals 
+        WHERE user_id = ? AND goal_type = ? AND status = ?
+        ORDER BY created_at DESC
+        """,
+        (user_id, goal_type, status)
+    )
+    rows = await cursor.fetchall()
+    return [_parse_goal(row) for row in rows]
+
+
+# Аліаси для habits (habits зберігаються в таблиці goals)
+get_habit_by_id = get_goal_by_id_db
+update_habit = update_goal_db
+
+
+async def is_habit_done_today(db, habit_id: int) -> bool:
+    """Перевірити чи звичка виконана сьогодні."""
+    db.row_factory = aiosqlite.Row
+    today = date.today().isoformat()
+    cursor = await db.execute(
+        "SELECT status FROM habit_logs WHERE goal_id = ? AND date = ?",
+        (habit_id, today)
+    )
+    row = await cursor.fetchone()
+    return row is not None and row['status'] == 'done'

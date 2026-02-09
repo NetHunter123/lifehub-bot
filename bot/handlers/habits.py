@@ -11,39 +11,32 @@ Streak правила:
 - Пропуск без логу — streak = 0
 """
 
-# from datetime import date
-# from aiogram import Router, F
-# from aiogram.types import Message, CallbackQuery
-# from aiogram.filters import Command
-# from aiogram.fsm.context import FSMContext
-#
-# from bot.database import queries
-# from bot.states.states import HabitCreation
-# from bot.keyboards import habits as kb
-# from bot.keyboards.reply import get_main_menu, get_cancel_keyboard
-# from bot.locales import uk
-#
-#
-# router = Router()
-
-
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 import aiosqlite
 from aiogram import Router, F
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import Message, CallbackQuery
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 
+# Старий код (створення, перегляд, видалення)
+from bot.database import queries
+from bot.states.states import HabitCreation, HabitEdit
+from bot.keyboards import habits as kb
+from bot.keyboards.reply import get_main_menu, get_cancel_keyboard
+from bot.locales import uk, get_locale
+
+# Новий код (edit handlers) — db-варіанти та аліаси
 from bot.config import DATABASE_PATH
-from bot.states import HabitEdit
-from bot.locales import get_locale
 from bot.database.queries import (
+    get_goal_by_id,
+    get_goals_by_type_db as get_goals_by_type_direct,
+    update_goal,
+    get_habit_stats,
     get_habit_by_id,
-    get_goals_by_type,
     update_habit,
     is_habit_done_today,
-    get_habit_stats,
 )
 from bot.keyboards.habits import (
     get_habit_edit_keyboard,
@@ -54,6 +47,8 @@ from bot.keyboards.habits import (
     get_parent_select_keyboard,
     get_habit_view_keyboard,
 )
+
+router = Router()
 
 
 # Регулярний вираз для валідації часу
@@ -71,9 +66,13 @@ async def cmd_habits(message: Message):
     habits = await queries.get_habits_today(user_id)
     
     if not habits:
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Додати звичку", callback_data="habit:add")
         await message.answer(
             f"{uk.HABITS['title_today']}\n\n{uk.HABITS['empty']}",
-            parse_mode="HTML"
+            parse_mode="HTML",
+            reply_markup=builder.as_markup()
         )
         return
     
@@ -619,8 +618,9 @@ async def callback_habit_edit_field(callback: CallbackQuery, state: FSMContext) 
         )
 
     elif field == "parent":
+        user_id = callback.from_user.id
         async with aiosqlite.connect(DATABASE_PATH) as db:
-            projects = await get_goals_by_type(db, 1, 'project')
+            projects = await get_goals_by_type_direct(db, user_id, 'project')
 
         projects_list = [{'id': p['id'], 'title': p['title']} for p in projects]
         keyboard = get_parent_select_keyboard(habit_id, projects_list)

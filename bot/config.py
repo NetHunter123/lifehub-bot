@@ -41,3 +41,6 @@ class Config:
 
 
 config = Config()
+
+# Зручні alias для прямого імпорту
+DATABASE_PATH = config.DATABASE_PATH
