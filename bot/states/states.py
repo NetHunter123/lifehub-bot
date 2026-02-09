@@ -30,7 +30,8 @@ class TaskEdit(StatesGroup):
     """Редагування задачі."""
     select_field = State()    # Вибір поля для редагування
     new_value = State()       # Введення нового значення
-
+    new_deadline = State()  # Введення нової дати
+    new_time = State()      # Введення нового часу
 
 # ╔════════════════════════════════════════════════════════════════════════════╗
 # ║                              GOALS                                           ║
@@ -56,8 +57,15 @@ class GoalCreation(StatesGroup):
 
 class GoalEdit(StatesGroup):
     """Редагування цілі."""
-    select_field = State()
-    new_value = State()
+    # select_field = State()
+    # new_value = State()
+    select_field = State()  # Вибір поля
+    new_title = State()  # Нова назва
+    new_description = State()  # Новий опис
+    new_deadline = State()  # Новий дедлайн
+    new_target_value = State()  # Нове цільове значення
+    new_range = State()  # Новий діапазон (для metric)
+    new_unit = State()  # Нова одиниця виміру
 
 
 class GoalEntry(StatesGroup):
@@ -84,8 +92,12 @@ class HabitCreation(StatesGroup):
 
 class HabitEdit(StatesGroup):
     """Редагування звички."""
-    select_field = State()
-    new_value = State()
+    # select_field = State()
+    # new_value = State()
+    select_field = State()  # Вибір поля
+    new_title = State()  # Нова назва
+    new_time = State()  # Новий час
+    new_duration = State()  # Нова тривалість
 
 
 # ╔════════════════════════════════════════════════════════════════════════════╗

@@ -11,20 +11,53 @@ Streak правила:
 - Пропуск без логу — streak = 0
 """
 
-from datetime import date
+# from datetime import date
+# from aiogram import Router, F
+# from aiogram.types import Message, CallbackQuery
+# from aiogram.filters import Command
+# from aiogram.fsm.context import FSMContext
+#
+# from bot.database import queries
+# from bot.states.states import HabitCreation
+# from bot.keyboards import habits as kb
+# from bot.keyboards.reply import get_main_menu, get_cancel_keyboard
+# from bot.locales import uk
+#
+#
+# router = Router()
+
+
+import re
+from datetime import datetime
+
+import aiosqlite
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery
-from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
 from aiogram.fsm.context import FSMContext
 
-from bot.database import queries
-from bot.states.states import HabitCreation
-from bot.keyboards import habits as kb
-from bot.keyboards.reply import get_main_menu, get_cancel_keyboard
-from bot.locales import uk
+from bot.config import DATABASE_PATH
+from bot.states import HabitEdit
+from bot.locales import get_locale
+from bot.database.queries import (
+    get_habit_by_id,
+    get_goals_by_type,
+    update_habit,
+    is_habit_done_today,
+    get_habit_stats,
+)
+from bot.keyboards.habits import (
+    get_habit_edit_keyboard,
+    get_frequency_edit_keyboard,
+    get_days_select_keyboard,
+    get_habit_time_edit_keyboard,
+    get_duration_edit_keyboard,
+    get_parent_select_keyboard,
+    get_habit_view_keyboard,
+)
 
 
-router = Router()
+# Регулярний вираз для валідації часу
+TIME_PATTERN = re.compile(r'^(\d{1,2}):(\d{2})$')
 
 
 # ╔════════════════════════════════════════════════════════════════════════════╗
@@ -507,3 +540,498 @@ async def callback_habit_cancel(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(uk.CANCELLED)
     await callback.answer()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                         EDIT HANDLERS FOR HABITS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.callback_query(F.data.startswith("habit:edit:"))
+async def callback_habit_edit(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Відкрити меню редагування звички.
+    Callback: habit:edit:{habit_id}
+    """
+    await state.clear()
+
+    habit_id = int(callback.data.split(":")[2])
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        habit = await get_habit_by_id(db, habit_id)
+
+    if not habit:
+        await callback.answer("❌ Звичку не знайдено", show_alert=True)
+        return
+
+    await state.update_data(edit_habit_id=habit_id)
+
+    locale = get_locale('uk')
+
+    text = locale.HABITS['edit_title'].format(title=habit['title'])
+    text += locale.HABITS['edit_select_field']
+
+    keyboard = get_habit_edit_keyboard(habit_id)
+
+    await callback.message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("habit:edit_field:"))
+async def callback_habit_edit_field(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Обробка вибору поля для редагування.
+    Callback: habit:edit_field:{habit_id}:{field}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+    field = parts[3]
+
+    locale = get_locale('uk')
+
+    await state.update_data(edit_habit_id=habit_id, edit_field=field)
+
+    if field == "title":
+        await state.set_state(HabitEdit.new_title)
+        await callback.message.edit_text(locale.HABITS['edit_new_title'], parse_mode="HTML")
+
+    elif field == "frequency":
+        keyboard = get_frequency_edit_keyboard(habit_id)
+        await callback.message.edit_text(
+            locale.HABITS['edit_select_frequency'],
+            reply_markup=keyboard,
+            parse_mode="HTML"
+        )
+
+    elif field == "time":
+        keyboard = get_habit_time_edit_keyboard(habit_id)
+        await callback.message.edit_text(
+            locale.HABITS['edit_new_time'],
+            reply_markup=keyboard,
+            parse_mode="HTML"
+        )
+
+    elif field == "duration":
+        keyboard = get_duration_edit_keyboard(habit_id)
+        await callback.message.edit_text(
+            locale.HABITS['edit_new_duration'],
+            reply_markup=keyboard,
+            parse_mode="HTML"
+        )
+
+    elif field == "parent":
+        async with aiosqlite.connect(DATABASE_PATH) as db:
+            projects = await get_goals_by_type(db, 1, 'project')
+
+        projects_list = [{'id': p['id'], 'title': p['title']} for p in projects]
+        keyboard = get_parent_select_keyboard(habit_id, projects_list)
+
+        await callback.message.edit_text(
+            "📁 Оберіть проєкт:",
+            reply_markup=keyboard,
+            parse_mode="HTML"
+        )
+
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("habit:set_frequency:"))
+async def callback_habit_set_frequency(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Встановити нову частоту.
+    Callback: habit:set_frequency:{habit_id}:{frequency}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+    frequency = parts[3]
+
+    locale = get_locale('uk')
+
+    if frequency == "custom":
+        # Показуємо вибір днів
+        async with aiosqlite.connect(DATABASE_PATH) as db:
+            habit = await get_habit_by_id(db, habit_id)
+
+        # Парсимо поточні дні
+        schedule_days = habit.get('schedule_days', '')
+        current_days = [int(d) for d in schedule_days.split(',') if d.strip().isdigit()]
+
+        await state.update_data(edit_habit_id=habit_id, selected_days=current_days)
+
+        keyboard = get_days_select_keyboard(habit_id, current_days)
+        await callback.message.edit_text(
+            locale.HABITS['edit_select_days'],
+            reply_markup=keyboard,
+            parse_mode="HTML"
+        )
+        await callback.answer()
+        return
+
+    # Маппінг частоти на schedule_days
+    if frequency == "daily":
+        schedule_days = None  # NULL означає щодня
+    elif frequency == "weekdays":
+        schedule_days = "0,1,2,3,4"  # Пн-Пт
+    elif frequency == "weekends":
+        schedule_days = "5,6"  # Сб-Нд
+    else:
+        schedule_days = None
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, schedule_days=schedule_days)
+        habit = await get_habit_by_id(db, habit_id)
+
+    await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
+    await _show_habit_view(callback.message, habit, locale)
+    await state.clear()
+
+
+@router.callback_query(F.data.startswith("habit:toggle_day:"))
+async def callback_habit_toggle_day(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Перемкнути день тижня.
+    Callback: habit:toggle_day:{habit_id}:{day_num}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+    day_num = int(parts[3])
+
+    data = await state.get_data()
+    selected_days = data.get('selected_days', [])
+
+    if day_num in selected_days:
+        selected_days.remove(day_num)
+    else:
+        selected_days.append(day_num)
+        selected_days.sort()
+
+    await state.update_data(selected_days=selected_days)
+
+    keyboard = get_days_select_keyboard(habit_id, selected_days)
+    await callback.message.edit_reply_markup(reply_markup=keyboard)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("habit:save_days:"))
+async def callback_habit_save_days(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Зберегти обрані дні.
+    Callback: habit:save_days:{habit_id}
+    """
+    habit_id = int(callback.data.split(":")[2])
+
+    data = await state.get_data()
+    selected_days = data.get('selected_days', [])
+
+    # Якщо всі дні обрані — це щодня (NULL)
+    if len(selected_days) == 7:
+        schedule_days = None
+    elif selected_days:
+        schedule_days = ','.join(str(d) for d in sorted(selected_days))
+    else:
+        schedule_days = None  # Якщо нічого не обрано — щодня
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, schedule_days=schedule_days)
+        habit = await get_habit_by_id(db, habit_id)
+
+    locale = get_locale('uk')
+    await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
+    await _show_habit_view(callback.message, habit, locale)
+    await state.clear()
+
+
+@router.callback_query(F.data.startswith("habit:set_time:"))
+async def callback_habit_set_time(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Встановити новий час нагадування.
+    Callback: habit:set_time:{habit_id}:{time}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+
+    locale = get_locale('uk')
+
+    # Час може містити ":"
+    if len(parts) == 4:
+        time_value = parts[3]
+    else:
+        time_value = f"{parts[3]}:{parts[4]}"
+
+    if time_value == "custom":
+        await state.update_data(edit_habit_id=habit_id)
+        await state.set_state(HabitEdit.new_time)
+        await callback.message.edit_text(locale.HABITS['edit_new_time'], parse_mode="HTML")
+        await callback.answer()
+        return
+
+    new_time = None if time_value == "none" else time_value
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, reminder_time=new_time)
+        habit = await get_habit_by_id(db, habit_id)
+
+    await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
+    await _show_habit_view(callback.message, habit, locale)
+    await state.clear()
+
+
+@router.callback_query(F.data.startswith("habit:set_duration:"))
+async def callback_habit_set_duration(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Встановити нову тривалість.
+    Callback: habit:set_duration:{habit_id}:{duration}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+    duration_value = parts[3]
+
+    locale = get_locale('uk')
+
+    if duration_value == "custom":
+        await state.update_data(edit_habit_id=habit_id)
+        await state.set_state(HabitEdit.new_duration)
+        await callback.message.edit_text(locale.HABITS['edit_new_duration'], parse_mode="HTML")
+        await callback.answer()
+        return
+
+    new_duration = None if duration_value == "none" else int(duration_value)
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, duration_minutes=new_duration)
+        habit = await get_habit_by_id(db, habit_id)
+
+    await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
+    await _show_habit_view(callback.message, habit, locale)
+    await state.clear()
+
+
+@router.callback_query(F.data.startswith("habit:set_parent:"))
+async def callback_habit_set_parent(callback: CallbackQuery, state: FSMContext) -> None:
+    """
+    Прив'язати звичку до проєкту.
+    Callback: habit:set_parent:{habit_id}:{goal_id}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+    parent_value = parts[3]
+
+    new_parent_id = None if parent_value == "none" else int(parent_value)
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, parent_id=new_parent_id)
+        habit = await get_habit_by_id(db, habit_id)
+
+    locale = get_locale('uk')
+    await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
+    await _show_habit_view(callback.message, habit, locale)
+    await state.clear()
+
+
+@router.callback_query(F.data.startswith("habit:stats:"))
+async def callback_habit_stats(callback: CallbackQuery) -> None:
+    """
+    Показати статистику звички.
+    Callback: habit:stats:{habit_id}
+    """
+    habit_id = int(callback.data.split(":")[2])
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        habit = await get_habit_by_id(db, habit_id)
+        stats = await get_habit_stats(db, habit_id)
+
+    if not habit:
+        await callback.answer("❌ Звичку не знайдено", show_alert=True)
+        return
+
+    locale = get_locale('uk')
+
+    text = locale.HABITS['stats_template'].format(
+        title=habit['title'],
+        current_streak=habit.get('current_streak', 0),
+        longest_streak=habit.get('longest_streak', 0),
+        month_done=stats.get('month_done', 0),
+        month_total=stats.get('month_total', 0),
+        month_rate=stats.get('month_rate', 0),
+        total_done=stats.get('total_done', 0),
+    )
+
+    # Кнопка назад
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="◀️ Назад", callback_data=f"habit:view:{habit_id}")]
+    ])
+
+    await callback.message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
+    await callback.answer()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                         MESSAGE HANDLERS (FSM) — HABITS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.message(HabitEdit.new_title)
+async def habit_edit_new_title(message: Message, state: FSMContext) -> None:
+    """Обробка введення нової назви звички."""
+    locale = get_locale('uk')
+    data = await state.get_data()
+    habit_id = data.get('edit_habit_id')
+
+    if not habit_id:
+        await message.answer(locale.ERRORS['general'])
+        await state.clear()
+        return
+
+    new_title = message.text.strip()
+
+    if not new_title:
+        await message.answer(locale.ERRORS['empty_title'])
+        return
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, title=new_title)
+        habit = await get_habit_by_id(db, habit_id)
+
+    await message.answer(locale.HABITS['edit_saved'])
+    await _show_habit_view_message(message, habit, locale)
+    await state.clear()
+
+
+@router.message(HabitEdit.new_time)
+async def habit_edit_new_time(message: Message, state: FSMContext) -> None:
+    """Обробка введення нового часу."""
+    locale = get_locale('uk')
+    data = await state.get_data()
+    habit_id = data.get('edit_habit_id')
+
+    if not habit_id:
+        await message.answer(locale.ERRORS['general'])
+        await state.clear()
+        return
+
+    text = message.text.strip()
+
+    match = TIME_PATTERN.match(text)
+    if not match:
+        await message.answer(locale.ERRORS['invalid_time'])
+        return
+
+    hour = int(match.group(1))
+    minute = int(match.group(2))
+
+    if hour < 0 or hour > 23 or minute < 0 or minute > 59:
+        await message.answer(locale.ERRORS['invalid_time'])
+        return
+
+    new_time = f"{hour:02d}:{minute:02d}"
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, reminder_time=new_time)
+        habit = await get_habit_by_id(db, habit_id)
+
+    await message.answer(locale.HABITS['edit_saved'])
+    await _show_habit_view_message(message, habit, locale)
+    await state.clear()
+
+
+@router.message(HabitEdit.new_duration)
+async def habit_edit_new_duration(message: Message, state: FSMContext) -> None:
+    """Обробка введення нової тривалості."""
+    locale = get_locale('uk')
+    data = await state.get_data()
+    habit_id = data.get('edit_habit_id')
+
+    if not habit_id:
+        await message.answer(locale.ERRORS['general'])
+        await state.clear()
+        return
+
+    text = message.text.strip()
+
+    if text == '-':
+        new_duration = None
+    else:
+        try:
+            new_duration = int(text)
+            if new_duration <= 0:
+                raise ValueError
+        except ValueError:
+            await message.answer(locale.ERRORS['invalid_number'])
+            return
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        await update_habit(db, habit_id, duration_minutes=new_duration)
+        habit = await get_habit_by_id(db, habit_id)
+
+    await message.answer(locale.HABITS['edit_saved'])
+    await _show_habit_view_message(message, habit, locale)
+    await state.clear()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                         HELPER FUNCTIONS — HABITS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+async def _show_habit_view(message, habit: dict, locale) -> None:
+    """Показати перегляд звички (edit_text версія)."""
+    text = _format_habit_view(habit, locale)
+
+    # Перевіряємо чи виконана сьогодні
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        is_done = await is_habit_done_today(db, habit['id'])
+
+    keyboard = get_habit_view_keyboard(habit['id'], is_done_today=is_done)
+    await message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
+
+
+async def _show_habit_view_message(message: Message, habit: dict, locale) -> None:
+    """Показати перегляд звички (нове повідомлення)."""
+    text = _format_habit_view(habit, locale)
+
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        is_done = await is_habit_done_today(db, habit['id'])
+
+    keyboard = get_habit_view_keyboard(habit['id'], is_done_today=is_done)
+    await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
+
+
+def _format_habit_view(habit: dict, locale) -> str:
+    """Форматувати текст перегляду звички."""
+    lines = [locale.HABITS['view_title'].format(title=habit['title']), ""]
+
+    # Частота
+    schedule_days = habit.get('schedule_days')
+    if schedule_days is None:
+        freq_text = locale.HABITS['freq_daily']
+    elif schedule_days == "0,1,2,3,4":
+        freq_text = locale.HABITS['freq_weekdays']
+    elif schedule_days == "5,6":
+        freq_text = locale.HABITS['freq_weekends']
+    else:
+        days_map = {0: 'Пн', 1: 'Вт', 2: 'Ср', 3: 'Чт', 4: 'Пт', 5: 'Сб', 6: 'Нд'}
+        day_nums = [int(d) for d in schedule_days.split(',') if d.strip().isdigit()]
+        days_str = ', '.join(days_map.get(d, '?') for d in day_nums)
+        freq_text = locale.HABITS['freq_custom'].format(days=days_str)
+
+    lines.append(locale.HABITS['view_frequency'].format(frequency=freq_text))
+
+    # Час
+    reminder_time = habit.get('reminder_time')
+    if reminder_time:
+        lines.append(locale.HABITS['view_time'].format(time=reminder_time))
+
+    # Тривалість
+    duration = habit.get('duration_minutes')
+    if duration:
+        lines.append(locale.HABITS['view_duration'].format(duration=duration))
+
+    # Серії
+    lines.append("")
+    lines.append(locale.HABITS['view_streak'].format(streak=habit.get('current_streak', 0)))
+    lines.append(locale.HABITS['view_longest'].format(longest=habit.get('longest_streak', 0)))
+
+    # Проєкт
+    parent_title = habit.get('parent_title')
+    if parent_title:
+        lines.append(locale.HABITS['view_parent'].format(parent=parent_title))
+
+    return "\n".join(lines)

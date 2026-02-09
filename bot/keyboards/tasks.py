@@ -171,3 +171,309 @@ def get_delete_confirm(task_id: int) -> InlineKeyboardMarkup:
     
     builder.adjust(2)
     return builder.as_markup()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                         EDIT KEYBOARDS FOR TASKS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def get_task_edit_keyboard(task_id: int, is_recurring: bool = False) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору поля редагування задачі.
+
+    Args:
+        task_id: ID задачі
+        is_recurring: Чи це повторювана задача
+
+    Returns:
+        InlineKeyboardMarkup з полями для редагування
+    """
+    buttons = [      # Рядок 1: Назва та Пріоритет
+        [
+            InlineKeyboardButton(
+                text="📝 Назва",
+                callback_data=f"task:edit_field:{task_id}:title"
+            ),
+            InlineKeyboardButton(
+                text="🎯 Пріоритет",
+                callback_data=f"task:edit_field:{task_id}:priority"
+            ),
+        ],
+        # Рядок 2: Дедлайн та Час
+        [
+            InlineKeyboardButton(
+                text="📅 Дедлайн",
+                callback_data=f"task:edit_field:{task_id}:deadline"
+            ),
+            InlineKeyboardButton(
+                text="⏰ Час",
+                callback_data=f"task:edit_field:{task_id}:time"
+            ),
+        ],
+        # Рядок 3: Проєкт
+        [
+            InlineKeyboardButton(
+                text="📁 Проєкт",
+                callback_data=f"task:edit_field:{task_id}:goal"
+            ),
+        ]
+    ]
+    # Рядок 4: Назад
+    buttons.append([
+        InlineKeyboardButton(
+            text="◀️ Назад",
+            callback_data=f"task:view:{task_id}"
+        ),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_priority_edit_keyboard(task_id: int) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору нового пріоритету.
+
+    Args:
+        task_id: ID задачі
+
+    Returns:
+        InlineKeyboardMarkup з варіантами пріоритетів
+    """
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="🔴 Терміново",
+                callback_data=f"task:set_priority:{task_id}:urgent"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🟠 Високий",
+                callback_data=f"task:set_priority:{task_id}:high"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🟡 Середній",
+                callback_data=f"task:set_priority:{task_id}:medium"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🟢 Низький",
+                callback_data=f"task:set_priority:{task_id}:low"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⚪ Без пріоритету",
+                callback_data=f"task:set_priority:{task_id}:none"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="◀️ Назад",
+                callback_data=f"task:edit:{task_id}"
+            ),
+        ],
+    ]
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_deadline_edit_keyboard(task_id: int) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору нового дедлайну.
+
+    Args:
+        task_id: ID задачі
+
+    Returns:
+        InlineKeyboardMarkup з варіантами дедлайнів
+    """
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="📅 Сьогодні",
+                callback_data=f"task:set_deadline:{task_id}:today"
+            ),
+            InlineKeyboardButton(
+                text="📅 Завтра",
+                callback_data=f"task:set_deadline:{task_id}:tomorrow"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="📅 Цей тиждень",
+                callback_data=f"task:set_deadline:{task_id}:week"
+            ),
+            InlineKeyboardButton(
+                text="📅 Цей місяць",
+                callback_data=f"task:set_deadline:{task_id}:month"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="📅 Ввести дату",
+                callback_data=f"task:set_deadline:{task_id}:custom"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏭ Без дедлайну",
+                callback_data=f"task:set_deadline:{task_id}:none"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="◀️ Назад",
+                callback_data=f"task:edit:{task_id}"
+            ),
+        ],
+    ]
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_time_edit_keyboard(task_id: int) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору нового часу.
+
+    Args:
+        task_id: ID задачі
+
+    Returns:
+        InlineKeyboardMarkup з варіантами часу
+    """
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="🌅 08:00",
+                callback_data=f"task:set_time:{task_id}:08:00"
+            ),
+            InlineKeyboardButton(
+                text="☀️ 12:00",
+                callback_data=f"task:set_time:{task_id}:12:00"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="🌆 18:00",
+                callback_data=f"task:set_time:{task_id}:18:00"
+            ),
+            InlineKeyboardButton(
+                text="🌙 21:00",
+                callback_data=f"task:set_time:{task_id}:21:00"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏰ Ввести час",
+                callback_data=f"task:set_time:{task_id}:custom"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏭ Без часу",
+                callback_data=f"task:set_time:{task_id}:none"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="◀️ Назад",
+                callback_data=f"task:edit:{task_id}"
+            ),
+        ],
+    ]
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_goal_select_keyboard(task_id: int, projects: list) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору проєкту (цілі типу project).
+
+    Args:
+        task_id: ID задачі
+        projects: Список проєктів [{'id': int, 'title': str}, ...]
+
+    Returns:
+        InlineKeyboardMarkup зі списком проєктів
+    """
+    buttons = []
+
+    # Додаємо проєкти (максимум 8 для зручності)
+    for project in projects[:8]:
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"📁 {project['title'][:30]}",
+                callback_data=f"task:set_goal:{task_id}:{project['id']}"
+            ),
+        ])
+
+    # Кнопка "Без проєкту"
+    buttons.append([
+        InlineKeyboardButton(
+            text="⏭ Без проєкту",
+            callback_data=f"task:set_goal:{task_id}:none"
+        ),
+    ])
+
+    # Кнопка "Назад"
+    buttons.append([
+        InlineKeyboardButton(
+            text="◀️ Назад",
+            callback_data=f"task:edit:{task_id}"
+        ),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_task_view_keyboard(task_id: int, is_done: bool = False) -> InlineKeyboardMarkup:
+    """
+    Оновлена клавіатура перегляду задачі з кнопкою Edit.
+
+    Args:
+        task_id: ID задачі
+        is_done: Чи виконана задача
+
+    Returns:
+        InlineKeyboardMarkup для перегляду задачі
+    """
+    buttons = []
+
+    if not is_done:
+        # Рядок 1: Виконано та Редагувати
+        buttons.append([
+            InlineKeyboardButton(
+                text="✅ Виконано",
+                callback_data=f"task:done:{task_id}"
+            ),
+            InlineKeyboardButton(
+                text="✏️ Редагувати",
+                callback_data=f"task:edit:{task_id}"
+            ),
+        ])
+    else:
+        # Якщо виконана — тільки Редагувати
+        buttons.append([
+            InlineKeyboardButton(
+                text="✏️ Редагувати",
+                callback_data=f"task:edit:{task_id}"
+            ),
+        ])
+
+    # Рядок 2: Видалити та Назад
+    buttons.append([
+        InlineKeyboardButton(
+            text="🗑 Видалити",
+            callback_data=f"task:delete:{task_id}"
+        ),
+        InlineKeyboardButton(
+            text="◀️ Назад",
+            callback_data="tasks:list"
+        ),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)

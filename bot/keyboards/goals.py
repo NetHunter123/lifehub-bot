@@ -152,3 +152,305 @@ def get_delete_confirm(goal_id: int) -> InlineKeyboardMarkup:
     
     builder.adjust(2)
     return builder.as_markup()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                         EDIT KEYBOARDS FOR GOALS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def get_goal_edit_keyboard(goal_id: int, goal_type: str) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору поля редагування цілі.
+    Поля залежать від типу цілі.
+
+    Args:
+        goal_id: ID цілі
+        goal_type: Тип цілі (project, habit, target, metric)
+
+    Returns:
+        InlineKeyboardMarkup з полями для редагування
+    """
+    buttons = [
+        # Рядок 1: Назва та Опис (для всіх типів)
+        [
+            InlineKeyboardButton(
+                text="📝 Назва",
+                callback_data=f"goal:edit_field:{goal_id}:title"
+            ),
+            InlineKeyboardButton(
+                text="📄 Опис",
+                callback_data=f"goal:edit_field:{goal_id}:description"
+            ),
+        ],
+        # Рядок 2: Дедлайн (для всіх типів)
+        [
+            InlineKeyboardButton(
+                text="📅 Дедлайн",
+                callback_data=f"goal:edit_field:{goal_id}:deadline"
+            ),
+        ],
+    ]
+
+    # Додаткові поля залежно від типу
+    if goal_type == 'target':
+        # Target: цільове значення та одиниця
+        buttons.append([
+            InlineKeyboardButton(
+                text="🎯 Ціль",
+                callback_data=f"goal:edit_field:{goal_id}:target_value"
+            ),
+            InlineKeyboardButton(
+                text="📏 Одиниця",
+                callback_data=f"goal:edit_field:{goal_id}:unit"
+            ),
+        ])
+    elif goal_type == 'metric':
+        # Metric: діапазон та одиниця
+        buttons.append([
+            InlineKeyboardButton(
+                text="📊 Діапазон",
+                callback_data=f"goal:edit_field:{goal_id}:range"
+            ),
+            InlineKeyboardButton(
+                text="📏 Одиниця",
+                callback_data=f"goal:edit_field:{goal_id}:unit"
+            ),
+        ])
+
+    # Теги (для всіх типів)
+    buttons.append([
+        InlineKeyboardButton(
+            text="🏷 Теги",
+            callback_data=f"goal:edit_field:{goal_id}:tags"
+        ),
+    ])
+
+    # Назад
+    buttons.append([
+        InlineKeyboardButton(
+            text="◀️ Назад",
+            callback_data=f"goal:view:{goal_id}"
+        ),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_tags_edit_keyboard(goal_id: int, selected_tags: list = None) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору тегів (доменів).
+
+    Args:
+        goal_id: ID цілі
+        selected_tags: Список вже обраних тегів
+
+    Returns:
+        InlineKeyboardMarkup зі списком тегів
+    """
+    if selected_tags is None:
+        selected_tags = []
+
+    # Доступні домени
+    domains = [
+        ('health', "🏃 Здоров'я"),
+        ('learning', "📚 Навчання"),
+        ('career', "💼 Кар'єра"),
+        ('finance', "💰 Фінанси"),
+        ('relationships', "👥 Стосунки"),
+        ('growth', "🌱 Розвиток"),
+        ('home', "🏠 Дім"),
+    ]
+
+    buttons = []
+
+    # Створюємо кнопки по 2 в рядок
+    for i in range(0, len(domains), 2):
+        row = []
+        for j in range(2):
+            if i + j < len(domains):
+                tag_key, tag_name = domains[i + j]
+                # Позначаємо обрані теги галочкою
+                prefix = "✅ " if tag_key in selected_tags else ""
+                row.append(
+                    InlineKeyboardButton(
+                        text=f"{prefix}{tag_name}",
+                        callback_data=f"goal:toggle_tag:{goal_id}:{tag_key}"
+                    )
+                )
+        buttons.append(row)
+
+    # Кнопка збереження
+    buttons.append([
+        InlineKeyboardButton(
+            text="✅ Зберегти",
+            callback_data=f"goal:save_tags:{goal_id}"
+        ),
+    ])
+
+    # Назад
+    buttons.append([
+        InlineKeyboardButton(
+            text="◀️ Назад",
+            callback_data=f"goal:edit:{goal_id}"
+        ),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_goals_filter_keyboard(current_filter: str = 'active') -> InlineKeyboardMarkup:
+    """
+    Клавіатура для фільтрації списку цілей.
+
+    Args:
+        current_filter: Поточний фільтр (active, completed, all)
+
+    Returns:
+        InlineKeyboardMarkup з кнопками фільтрів
+    """
+    filters = [
+        ('active', "📋 Активні"),
+        ('completed', "✅ Завершені"),
+        ('all', "📊 Всі"),
+    ]
+
+    buttons = []
+    row = []
+
+    for filter_key, filter_name in filters:
+        # Позначаємо поточний фільтр
+        prefix = "• " if filter_key == current_filter else ""
+        row.append(
+            InlineKeyboardButton(
+                text=f"{prefix}{filter_name}",
+                callback_data=f"goals:filter:{filter_key}"
+            )
+        )
+
+    buttons.append(row)
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_goal_view_keyboard(goal_id: int, goal_type: str, is_completed: bool = False) -> InlineKeyboardMarkup:
+    """
+    Оновлена клавіатура перегляду цілі з кнопкою Edit.
+
+    Args:
+        goal_id: ID цілі
+        goal_type: Тип цілі
+        is_completed: Чи завершена ціль
+
+    Returns:
+        InlineKeyboardMarkup для перегляду цілі
+    """
+    buttons = []
+
+    # Рядок 1: Дії залежно від типу та статусу
+    row1 = []
+
+    if goal_type in ('target', 'metric') and not is_completed:
+        # Для target/metric — кнопка додавання запису
+        row1.append(
+            InlineKeyboardButton(
+                text="📊 Додати запис",
+                callback_data=f"goal:add_entry:{goal_id}"
+            )
+        )
+
+    row1.append(
+        InlineKeyboardButton(
+            text="✏️ Редагувати",
+            callback_data=f"goal:edit:{goal_id}"
+        )
+    )
+    buttons.append(row1)
+
+    # Рядок 2: Завершити/Відновити та Видалити
+    row2 = []
+    if is_completed:
+        row2.append(
+            InlineKeyboardButton(
+                text="📋 Відновити",
+                callback_data=f"goal:restore:{goal_id}"
+            )
+        )
+    else:
+        row2.append(
+            InlineKeyboardButton(
+                text="✅ Завершити",
+                callback_data=f"goal:complete:{goal_id}"
+            )
+        )
+
+    row2.append(
+        InlineKeyboardButton(
+            text="🗑 Видалити",
+            callback_data=f"goal:delete:{goal_id}"
+        )
+    )
+    buttons.append(row2)
+
+    # Рядок 3: Назад
+    buttons.append([
+        InlineKeyboardButton(
+            text="◀️ Назад",
+            callback_data="goals:list"
+        ),
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def get_deadline_goal_keyboard(goal_id: int) -> InlineKeyboardMarkup:
+    """
+    Клавіатура для вибору дедлайну цілі.
+
+    Args:
+        goal_id: ID цілі
+
+    Returns:
+        InlineKeyboardMarkup з варіантами дедлайнів
+    """
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="📅 Цей тиждень",
+                callback_data=f"goal:set_deadline:{goal_id}:week"
+            ),
+            InlineKeyboardButton(
+                text="📅 Цей місяць",
+                callback_data=f"goal:set_deadline:{goal_id}:month"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="📅 Квартал",
+                callback_data=f"goal:set_deadline:{goal_id}:quarter"
+            ),
+            InlineKeyboardButton(
+                text="📅 Рік",
+                callback_data=f"goal:set_deadline:{goal_id}:year"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="📅 Ввести дату",
+                callback_data=f"goal:set_deadline:{goal_id}:custom"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="⏭ Без дедлайну",
+                callback_data=f"goal:set_deadline:{goal_id}:none"
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                text="◀️ Назад",
+                callback_data=f"goal:edit:{goal_id}"
+            ),
+        ],
+    ]
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)

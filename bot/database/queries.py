@@ -114,23 +114,52 @@ async def create_task(
         await db.close()
 
 
-async def get_task_by_id(task_id: int, user_id: int) -> Optional[Dict[str, Any]]:
-    """Отримати задачу за ID."""
-    db = await get_db()
-    try:
-        cursor = await db.execute(
-            """
-            SELECT t.*, g.title as goal_title
-            FROM tasks t
-            LEFT JOIN goals g ON t.goal_id = g.id
-            WHERE t.id = ? AND t.user_id = ?
-            """,
-            (task_id, user_id)
-        )
+async def get_task_by_id(db, task_id: int) -> dict | None:
+    """
+    Отримати задачу за ID з назвою проєкту.
+
+    Args:
+        db: З'єднання з базою даних
+        task_id: ID задачі
+
+    Returns:
+        Словник з даними задачі або None
+    """
+    query = """
+    SELECT 
+        t.id,
+        t.title,
+        t.priority,
+        t.deadline,
+        t.scheduled_time,
+        t.goal_id,
+        t.is_completed,
+        t.is_recurring,
+        t.created_at,
+        t.updated_at,
+        g.title as goal_title
+    FROM tasks t
+    LEFT JOIN goals g ON t.goal_id = g.id
+    WHERE t.id = ?
+    """
+
+    async with db.execute(query, (task_id,)) as cursor:
         row = await cursor.fetchone()
-        return dict(row) if row else None
-    finally:
-        await db.close()
+        if row:
+            return {
+                'id': row[0],
+                'title': row[1],
+                'priority': row[2],
+                'deadline': row[3],
+                'scheduled_time': row[4],
+                'goal_id': row[5],
+                'is_completed': row[6],
+                'is_recurring': row[7],
+                'created_at': row[8],
+                'updated_at': row[9],
+                'goal_title': row[10] or '—',
+            }
+    return None
 
 
 async def get_tasks_today(user_id: int) -> List[Dict[str, Any]]:
@@ -279,24 +308,78 @@ async def uncomplete_task(task_id: int, user_id: int) -> bool:
         await db.close()
 
 
-async def update_task(task_id: int, user_id: int, **kwargs) -> bool:
-    """Оновити поля задачі."""
-    if not kwargs:
+async def update_task(
+        db,
+        task_id: int,
+        title: str = None,
+        priority: str = None,
+        deadline: str = None,
+        scheduled_time: str = None,
+        goal_id: int = None,
+        is_completed: bool = None,
+        **kwargs
+) -> bool:
+    """
+    Оновити поля задачі.
+
+    Args:
+        db: З'єднання з базою даних
+        task_id: ID задачі
+        title: Нова назва
+        priority: Новий пріоритет (urgent/high/medium/low/None)
+        deadline: Новий дедлайн (ISO формат: YYYY-MM-DD)
+        scheduled_time: Новий час (HH:MM)
+        goal_id: ID проєкту (або None для видалення зв'язку)
+        is_completed: Статус виконання
+
+    Returns:
+        True якщо оновлено успішно
+    """
+    updates = []
+    values = []
+
+    if title is not None:
+        updates.append("title = ?")
+        values.append(title)
+
+    if priority is not None:
+        updates.append("priority = ?")
+        values.append(priority if priority else None)
+
+    if deadline is not None:
+        updates.append("deadline = ?")
+        values.append(deadline if deadline else None)
+
+    if scheduled_time is not None:
+        updates.append("scheduled_time = ?")
+        values.append(scheduled_time if scheduled_time else None)
+
+    if goal_id is not None:
+        updates.append("goal_id = ?")
+        # Спеціальна обробка: -1 або "none" означає видалення зв'язку
+        values.append(goal_id if goal_id and goal_id != -1 else None)
+
+    if is_completed is not None:
+        updates.append("is_completed = ?")
+        values.append(1 if is_completed else 0)
+        if is_completed:
+            updates.append("completed_at = ?")
+            values.append(datetime.now().isoformat())
+
+    if not updates:
         return False
-    
-    fields = ", ".join(f"{key} = ?" for key in kwargs.keys())
-    values = list(kwargs.values()) + [task_id, user_id]
-    
-    db = await get_db()
-    try:
-        cursor = await db.execute(
-            f"UPDATE tasks SET {fields} WHERE id = ? AND user_id = ?",
-            values
-        )
-        await db.commit()
-        return cursor.rowcount > 0
-    finally:
-        await db.close()
+
+    # Додаємо updated_at
+    updates.append("updated_at = ?")
+    values.append(datetime.now().isoformat())
+
+    values.append(task_id)
+
+    query = f"UPDATE tasks SET {', '.join(updates)} WHERE id = ?"
+    await db.execute(query, values)
+    await db.commit()
+
+    return True
 
 
 async def delete_task(task_id: int, user_id: int) -> bool:
