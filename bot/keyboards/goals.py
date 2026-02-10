@@ -9,48 +9,46 @@ from typing import List, Dict, Any
 
 
 def get_goals_list(goals: List[Dict[str, Any]]) -> InlineKeyboardMarkup:
-    """Список цілей згрупований по типу."""
+    """Список цілей деревом — підпроєкти з відступом."""
     builder = InlineKeyboardBuilder()
     
-    # Групуємо по типу
-    projects = [g for g in goals if g['goal_type'] == 'project']
-    targets = [g for g in goals if g['goal_type'] == 'target']
-    metrics = [g for g in goals if g['goal_type'] == 'metric']
+    type_emojis = {'project': '📁', 'target': '🎯', 'metric': '📊'}
     
-    # Проєкти
-    if projects:
-        builder.button(text="📁 ПРОЄКТИ", callback_data="goals:header:project")
-        for goal in projects[:5]:
+    # Будуємо дерево
+    goals_by_id = {g['id']: g for g in goals}
+    root_goals = []
+    children_map = {}
+    
+    for g in goals:
+        pid = g.get('parent_id')
+        if pid and pid in goals_by_id:
+            children_map.setdefault(pid, []).append(g)
+        else:
+            root_goals.append(g)
+    
+    def _add_goal_button(goal, depth=0):
+        emoji = type_emojis.get(goal['goal_type'], '📌')
+        indent = "  " * depth
+        
+        if goal['goal_type'] == 'project':
             progress = goal.get('progress', 0)
-            builder.button(
-                text=f"  📁 {goal['title'][:25]} [{progress}%]",
-                callback_data=f"goal:view:{goal['id']}"
-            )
+            label = f"{indent}{emoji} {goal['title'][:22]} [{progress}%]"
+        elif goal['goal_type'] == 'target':
+            current = goal.get('current_value', 0) or 0
+            target_v = goal.get('target_value', 1) or 1
+            label = f"{indent}{emoji} {goal['title'][:20]} ({current}/{target_v})"
+        else:
+            label = f"{indent}{emoji} {goal['title'][:25]}"
+        
+        builder.button(text=label, callback_data=f"goal:view:{goal['id']}")
+        
+        for child in children_map.get(goal['id'], []):
+            _add_goal_button(child, depth + 1)
     
-    # Targets
-    if targets:
-        builder.button(text="🎯 ЦІЛІ", callback_data="goals:header:target")
-        for goal in targets[:5]:
-            current = goal.get('current_value', 0)
-            target = goal.get('target_value', 1)
-            unit = goal.get('unit', '')
-            builder.button(
-                text=f"  🎯 {goal['title'][:20]} ({current}/{target} {unit})",
-                callback_data=f"goal:view:{goal['id']}"
-            )
-    
-    # Metrics
-    if metrics:
-        builder.button(text="📊 МЕТРИКИ", callback_data="goals:header:metric")
-        for goal in metrics[:5]:
-            builder.button(
-                text=f"  📊 {goal['title'][:25]}",
-                callback_data=f"goal:view:{goal['id']}"
-            )
+    for g in root_goals:
+        _add_goal_button(g)
     
     builder.adjust(1)
-    
-    # Кнопка додавання
     builder.row(InlineKeyboardButton(text="➕ Додати ціль", callback_data="goal:add"))
     
     return builder.as_markup()
@@ -69,8 +67,8 @@ def get_goal_type_keyboard() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def get_goal_actions(goal_id: int, goal_type: str) -> InlineKeyboardMarkup:
-    """Дії для цілі."""
+def get_goal_actions(goal_id: int, goal_type: str, status: str = 'active') -> InlineKeyboardMarkup:
+    """Дії для цілі, адаптовані під тип."""
     builder = InlineKeyboardBuilder()
     
     if goal_type == 'project':
@@ -79,13 +77,33 @@ def get_goal_actions(goal_id: int, goal_type: str) -> InlineKeyboardMarkup:
     elif goal_type in ('target', 'metric'):
         builder.button(text="➕ Додати запис", callback_data=f"goal:entry:{goal_id}")
         builder.button(text="📊 Історія", callback_data=f"goal:history:{goal_id}")
+    elif goal_type == 'habit':
+        # Звичка — показуємо Виконано/Пропустити замість Завершити
+        builder.button(text="✅ Виконано", callback_data=f"habit:done:{goal_id}")
+        builder.button(text="⏭ Пропустити", callback_data=f"habit:skip:{goal_id}")
+        builder.button(text="📊 Статистика", callback_data=f"habit:stats:{goal_id}")
     
-    builder.button(text="✅ Завершити", callback_data=f"goal:complete:{goal_id}")
+    # Завершити — тільки для НЕ-звичок (звички ongoing, не завершуються)
+    if goal_type != 'habit':
+        if status == 'completed':
+            builder.button(text="↩️ Відновити", callback_data=f"goal:restore:{goal_id}")
+        else:
+            builder.button(text="✅ Завершити", callback_data=f"goal:complete:{goal_id}")
+    else:
+        # Для звичок — архівувати замість завершити
+        if status == 'completed':
+            builder.button(text="↩️ Відновити", callback_data=f"goal:restore:{goal_id}")
+        else:
+            builder.button(text="📦 Архівувати", callback_data=f"goal:complete:{goal_id}")
+    
     builder.button(text="✏️ Редагувати", callback_data=f"goal:edit:{goal_id}")
     builder.button(text="🗑 Видалити", callback_data=f"goal:delete:{goal_id}")
     builder.button(text="◀️ Назад", callback_data="goals:list")
     
-    builder.adjust(2, 2, 2)
+    if goal_type == 'habit':
+        builder.adjust(2, 1, 1, 2, 1)
+    else:
+        builder.adjust(2, 2, 2)
     return builder.as_markup()
 
 

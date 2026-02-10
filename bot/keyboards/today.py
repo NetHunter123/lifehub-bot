@@ -14,17 +14,14 @@ def get_today_keyboard(sort_mode: str = 'time') -> InlineKeyboardMarkup:
     """Головна клавіатура /today."""
     builder = InlineKeyboardBuilder()
     
-    builder.button(text="➕ Задача", callback_data="task:add")
-    builder.button(text="✅ Звички", callback_data="habits:today")
-    
     if sort_mode == 'time':
         builder.button(text="📊 По типу", callback_data="today:sort:type")
     else:
         builder.button(text="🕐 По часу", callback_data="today:sort:time")
     
-    builder.button(text="🔄", callback_data="today:refresh")
+    builder.button(text="🔄 Оновити", callback_data="today:refresh")
     
-    builder.adjust(2, 2)
+    builder.adjust(2)
     return builder.as_markup()
 
 

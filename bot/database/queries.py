@@ -136,7 +136,6 @@ async def get_task_by_id(db, task_id: int) -> dict | None:
         t.is_completed,
         t.is_recurring,
         t.created_at,
-        t.updated_at,
         g.title as goal_title
     FROM tasks t
     LEFT JOIN goals g ON t.goal_id = g.id
@@ -156,8 +155,7 @@ async def get_task_by_id(db, task_id: int) -> dict | None:
                 'is_completed': row[6],
                 'is_recurring': row[7],
                 'created_at': row[8],
-                'updated_at': row[9],
-                'goal_title': row[10] or '—',
+                'goal_title': row[9] or '—',
             }
     return None
 
@@ -220,18 +218,20 @@ async def get_tasks_inbox(user_id: int) -> List[Dict[str, Any]]:
 
 
 async def get_tasks_all(user_id: int, include_completed: bool = False) -> List[Dict[str, Any]]:
-    """Отримати всі задачі (крім recurring)."""
+    """Отримати всі задачі (one-time + recurring)."""
     db = await get_db()
     try:
         query = """
             SELECT t.*, g.title as goal_title
             FROM tasks t
             LEFT JOIN goals g ON t.goal_id = g.id
-            WHERE t.user_id = ? AND t.is_recurring = 0
+            WHERE t.user_id = ?
         """
         if not include_completed:
-            query += " AND t.is_completed = 0"
-        query += " ORDER BY t.priority ASC, t.deadline ASC"
+            # Для one-time: is_completed = 0
+            # Для recurring: завжди показуємо (вони не мають is_completed)
+            query += " AND (t.is_recurring = 1 OR t.is_completed = 0)"
+        query += " ORDER BY t.is_recurring ASC, t.priority ASC, t.deadline ASC"
         
         cursor = await db.execute(query, (user_id,))
         rows = await cursor.fetchall()
@@ -368,10 +368,6 @@ async def update_task(
 
     if not updates:
         return False
-
-    # Додаємо updated_at
-    updates.append("updated_at = ?")
-    values.append(datetime.now().isoformat())
 
     values.append(task_id)
 
@@ -920,8 +916,7 @@ async def get_habits_today(user_id: int) -> List[Dict[str, Any]]:
               AND (
                   g.frequency = 'daily'
                   OR (g.frequency = 'weekdays' AND ? BETWEEN 1 AND 5)
-                  OR g.schedule_days LIKE '%' || ? || '%'
-                  OR g.schedule_days IS NULL
+                  OR (g.frequency = 'custom' AND g.schedule_days LIKE '%' || ? || '%')
               )
             ORDER BY g.reminder_time, g.title
             """,
@@ -929,6 +924,103 @@ async def get_habits_today(user_id: int) -> List[Dict[str, Any]]:
         )
         rows = await cursor.fetchall()
         return [_parse_goal(row) for row in rows]
+    finally:
+        await db.close()
+
+
+async def get_habits_for_reminder(user_id: int, time_str: str) -> List[Dict[str, Any]]:
+    """
+    Отримати звички, для яких потрібно надіслати нагадування.
+    
+    Фільтри:
+    - reminder_time = time_str (наприклад '19:38')
+    - Звичка активна
+    - Сьогодні день для цієї звички (daily/weekdays/custom)
+    - Ще НЕ виконана і НЕ пропущена сьогодні
+    """
+    db = await get_db()
+    try:
+        today = date.today()
+        weekday = today.isoweekday()
+        today_iso = today.isoformat()
+        
+        cursor = await db.execute(
+            """
+            SELECT g.*, hl.status as today_status
+            FROM goals g
+            LEFT JOIN habit_logs hl ON g.id = hl.goal_id AND hl.date = ?
+            WHERE g.user_id = ?
+              AND g.goal_type = 'habit'
+              AND g.status = 'active'
+              AND g.reminder_time = ?
+              AND hl.status IS NULL
+              AND (
+                  g.frequency = 'daily'
+                  OR (g.frequency = 'weekdays' AND ? BETWEEN 1 AND 5)
+                  OR (g.frequency = 'custom' AND g.schedule_days LIKE '%' || ? || '%')
+              )
+            """,
+            (today_iso, user_id, time_str, weekday, str(weekday))
+        )
+        rows = await cursor.fetchall()
+        return [_parse_goal(row) for row in rows]
+    finally:
+        await db.close()
+
+
+async def get_tasks_for_reminder(user_id: int, time_str: str) -> List[Dict[str, Any]]:
+    """
+    Отримати задачі з нагадуванням на конкретний час.
+    Включає:
+    1. One-time: scheduled_time = time_str, невиконані, дедлайн сьогодні або без
+    2. Recurring: scheduled_time = time_str, сьогоднішній день тижня,
+       occurrence на сьогодні НЕ done/skipped
+    """
+    db = await get_db()
+    try:
+        today = date.today()
+        today_iso = today.isoformat()
+        weekday = today.isoweekday()
+        
+        tasks = []
+        
+        # 1. One-time tasks
+        cursor = await db.execute(
+            """
+            SELECT * FROM tasks
+            WHERE user_id = ?
+              AND is_recurring = 0
+              AND is_completed = 0
+              AND scheduled_time = ?
+              AND (deadline = ? OR deadline IS NULL)
+            """,
+            (user_id, time_str, today_iso)
+        )
+        rows = await cursor.fetchall()
+        tasks.extend([dict(row) for row in rows])
+        
+        # 2. Recurring tasks — scheduled_time збігається і сьогодні їх день
+        cursor = await db.execute(
+            """
+            SELECT t.* FROM tasks t
+            LEFT JOIN task_occurrences o 
+                ON t.id = o.task_id AND o.date = ?
+            WHERE t.user_id = ?
+              AND t.is_recurring = 1
+              AND t.scheduled_time = ?
+              AND (o.status IS NULL OR o.status = 'pending')
+              AND (
+                  t.recurrence_rule = 'daily'
+                  OR (t.recurrence_rule = 'weekdays' AND ? BETWEEN 1 AND 5)
+                  OR (t.recurrence_rule = 'custom' AND t.recurrence_days LIKE '%' || ? || '%')
+              )
+            """,
+            (today_iso, user_id, time_str, weekday, str(weekday))
+        )
+        rows = await cursor.fetchall()
+        tasks.extend([dict(row) for row in rows])
+        
+        return tasks
     finally:
         await db.close()
 
@@ -1444,8 +1536,21 @@ get_habit_by_id = get_goal_by_id_db
 update_habit = update_goal_db
 
 
-async def is_habit_done_today(db, habit_id: int) -> bool:
-    """Перевірити чи звичка виконана сьогодні."""
+async def get_task_by_id_standalone(task_id: int, user_id: int = None) -> dict | None:
+    """
+    Standalone wrapper для get_task_by_id — сам керує DB з'єднанням.
+    Для використання в handlers де немає зовнішнього db.
+    """
+    db = await get_db()
+    try:
+        result = await get_task_by_id(db, task_id)
+        return result
+    finally:
+        await db.close()
+
+
+async def get_habit_today_status(db, habit_id: int) -> str | None:
+    """Перевірити статус звички сьогодні: 'done', 'skipped', або None."""
     db.row_factory = aiosqlite.Row
     today = date.today().isoformat()
     cursor = await db.execute(
@@ -1453,4 +1558,11 @@ async def is_habit_done_today(db, habit_id: int) -> bool:
         (habit_id, today)
     )
     row = await cursor.fetchone()
-    return row is not None and row['status'] == 'done'
+    return row['status'] if row else None
+
+
+# Зворотна сумісність
+async def is_habit_done_today(db, habit_id: int) -> bool:
+    """Перевірити чи звичка виконана сьогодні."""
+    status = await get_habit_today_status(db, habit_id)
+    return status == 'done'

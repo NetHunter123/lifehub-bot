@@ -49,13 +49,13 @@ RANGE_PATTERN = re.compile(r'^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$')
 # ╚════════════════════════════════════════════════════════════════════════════╝
 
 @router.message(Command("goals"))
-async def cmd_goals(message: Message):
-    """Показати всі цілі (project, target, metric)."""
-    user_id = message.from_user.id
-    goals = await queries.get_all_goals(user_id, status='active')
+async def cmd_goals(message: Message, user_id: int = None):
+    """Показати всі цілі (project, target, metric) деревом."""
+    user_id = user_id or message.from_user.id
+    all_goals = await queries.get_all_goals(user_id, status='active')
     
     # Фільтруємо тільки project, target, metric (habits окремо)
-    goals = [g for g in goals if g['goal_type'] in ('project', 'target', 'metric')]
+    goals = [g for g in all_goals if g['goal_type'] in ('project', 'target', 'metric')]
     
     if not goals:
         from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -68,35 +68,48 @@ async def cmd_goals(message: Message):
         )
         return
     
+    # Будуємо дерево: root goals (без parent або parent — не project)
+    goals_by_id = {g['id']: g for g in goals}
+    root_goals = []
+    children_map = {}  # parent_id → [children]
+    
+    for g in goals:
+        pid = g.get('parent_id')
+        if pid and pid in goals_by_id:
+            children_map.setdefault(pid, []).append(g)
+        else:
+            root_goals.append(g)
+    
     text = uk.GOALS['title_all'] + "\n\n"
     
-    # Групуємо по типу
-    projects = [g for g in goals if g['goal_type'] == 'project']
-    targets = [g for g in goals if g['goal_type'] == 'target']
-    metrics = [g for g in goals if g['goal_type'] == 'metric']
+    type_emojis = {'project': '📁', 'target': '🎯', 'metric': '📊'}
     
-    if projects:
-        text += "<b>📁 ПРОЄКТИ:</b>\n"
-        for g in projects:
-            progress = g.get('progress', 0)
-            text += f"  • [{g['id']}] {g['title']} — {progress}%\n"
+    def _render_goal(goal, depth=0):
+        """Рендерить ціль з відступом для дерева."""
+        nonlocal text
+        indent = "  " * depth + ("├ " if depth > 0 else "")
+        emoji = type_emojis.get(goal['goal_type'], '📌')
+        
+        if goal['goal_type'] == 'project':
+            progress = goal.get('progress', 0)
+            text += f"{indent}{emoji} <b>[{goal['id']}] {goal['title']}</b> — {progress}%\n"
+        elif goal['goal_type'] == 'target':
+            current = goal.get('current_value', 0) or 0
+            target = goal.get('target_value', 1) or 1
+            unit = goal.get('unit', '')
+            text += f"{indent}{emoji} [{goal['id']}] {goal['title']} — {current}/{target} {unit}\n"
+        elif goal['goal_type'] == 'metric':
+            min_v = goal.get('target_min') or '?'
+            max_v = goal.get('target_max') or '?'
+            text += f"{indent}{emoji} [{goal['id']}] {goal['title']} ({min_v}-{max_v})\n"
+        
+        # Рекурсивно рендерити дітей
+        for child in children_map.get(goal['id'], []):
+            _render_goal(child, depth + 1)
+    
+    for g in root_goals:
+        _render_goal(g)
         text += "\n"
-    
-    if targets:
-        text += "<b>🎯 ЦІЛІ:</b>\n"
-        for g in targets:
-            current = g.get('current_value', 0) or 0
-            target = g.get('target_value', 1) or 1
-            unit = g.get('unit', '')
-            text += f"  • [{g['id']}] {g['title']} — {current}/{target} {unit}\n"
-        text += "\n"
-    
-    if metrics:
-        text += "<b>📊 МЕТРИКИ:</b>\n"
-        for g in metrics:
-            min_v = g.get('target_min') or '?'
-            max_v = g.get('target_max') or '?'
-            text += f"  • [{g['id']}] {g['title']} ({min_v}-{max_v})\n"
     
     await message.answer(
         text,
@@ -286,8 +299,14 @@ async def goal_deadline(callback: CallbackQuery, state: FSMContext):
     projects = await queries.get_projects(user_id)
     
     data = await state.get_data()
-    # Project не може бути дочірнім до себе, тому показуємо вибір тільки для target/metric
-    if projects and data.get('goal_type') != 'project':
+    # Якщо parent_id вже обраний (створення через "➕ Додати ціль" в проєкті) — пропускаємо
+    if data.get('parent_id'):
+        await state.set_state(GoalCreation.domain_tags)
+        await callback.message.edit_text(
+            uk.GOALS['create_tags'],
+            reply_markup=kb.get_domain_tags_keyboard([])
+        )
+    elif projects:
         await state.set_state(GoalCreation.parent)
         await callback.message.edit_text(
             uk.GOALS['create_parent'],
@@ -330,7 +349,14 @@ async def goal_deadline_custom(message: Message, state: FSMContext):
     projects = await queries.get_projects(user_id)
     data = await state.get_data()
     
-    if projects and data.get('goal_type') != 'project':
+    # Якщо parent_id вже обраний — пропускаємо
+    if data.get('parent_id'):
+        await state.set_state(GoalCreation.domain_tags)
+        await message.answer(
+            uk.GOALS['create_tags'],
+            reply_markup=kb.get_domain_tags_keyboard([])
+        )
+    elif projects:
         await state.set_state(GoalCreation.parent)
         await message.answer(
             uk.GOALS['create_parent'],
@@ -424,7 +450,17 @@ async def goal_tags_done(callback: CallbackQuery, state: FSMContext):
         tags=tags_str
     )
     
-    await callback.message.edit_text(text, parse_mode="HTML")
+    # Inline кнопки "що далі?"
+    from bot.keyboards.common import get_after_goal_created
+    next_kb = get_after_goal_created(data['goal_type'], goal_id)
+    
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=next_kb)
+    
+    # Повертаємо головне ReplyKeyboard меню
+    await callback.message.answer(
+        "👆 Обери наступну дію або повернись до меню:",
+        reply_markup=get_main_menu()
+    )
     await callback.answer("✅ Ціль створено!")
 
 
@@ -440,6 +476,28 @@ async def callback_goal_add(callback: CallbackQuery, state: FSMContext):
     
     await callback.message.answer(
         uk.GOALS['create_title'],
+        parse_mode="HTML",
+        reply_markup=get_cancel_keyboard()
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("goal:add:parent:"))
+async def callback_goal_add_with_parent(callback: CallbackQuery, state: FSMContext):
+    """Додати дочірню ціль до конкретного проєкту."""
+    parent_id = int(callback.data.split(":")[-1])
+    user_id = callback.from_user.id
+    
+    parent = await queries.get_goal_by_id(parent_id, user_id)
+    parent_title = parent['title'] if parent else 'Проєкт'
+    
+    await state.clear()
+    # Зберігаємо parent_id щоб пропустити крок вибору батьківської цілі
+    await state.update_data(parent_id=parent_id)
+    await state.set_state(GoalCreation.title)
+    
+    await callback.message.answer(
+        f"📁 Батьківський проєкт: <b>{parent_title}</b>\n\n{uk.GOALS['create_title']}",
         parse_mode="HTML",
         reply_markup=get_cancel_keyboard()
     )
@@ -482,6 +540,15 @@ async def callback_goal_view(callback: CallbackQuery):
         max_v = goal.get('target_max') or '?'
         text += f"📊 Діапазон: {min_v}-{max_v}\n"
     
+    if goal['goal_type'] == 'habit':
+        freq_labels = {'daily': 'Щодня', 'weekdays': 'По буднях', 'custom': 'Обрані дні'}
+        text += f"📅 Частота: {freq_labels.get(goal.get('frequency'), goal.get('frequency', '—'))}\n"
+        text += f"🔥 Серія: {goal.get('current_streak', 0)} днів\n"
+        text += f"🏆 Найдовша: {goal.get('longest_streak', 0)} днів\n"
+    
+    if goal.get('status') == 'completed':
+        text += "\n⚠️ <i>Ця ціль завершена/архівована</i>\n"
+    
     if goal.get('description'):
         text += f"\n📝 {goal['description']}\n"
     
@@ -491,7 +558,7 @@ async def callback_goal_view(callback: CallbackQuery):
     await callback.message.edit_text(
         text,
         parse_mode="HTML",
-        reply_markup=kb.get_goal_actions(goal_id, goal['goal_type'])
+        reply_markup=kb.get_goal_actions(goal_id, goal['goal_type'], goal.get('status', 'active'))
     )
     await callback.answer()
 
@@ -499,7 +566,7 @@ async def callback_goal_view(callback: CallbackQuery):
 @router.callback_query(F.data == "goals:list")
 async def callback_goals_list(callback: CallbackQuery):
     """Повернутись до списку цілей."""
-    await cmd_goals(callback.message)
+    await cmd_goals(callback.message, user_id=callback.from_user.id)
     await callback.answer()
 
 
@@ -545,6 +612,73 @@ async def goal_entry_value(message: Message, state: FSMContext):
     )
 
 
+@router.callback_query(F.data.startswith("goal:history:"))
+async def callback_goal_history(callback: CallbackQuery):
+    """Показати історію записів для Target/Metric."""
+    goal_id = int(callback.data.split(":")[-1])
+    user_id = callback.from_user.id
+    
+    goal = await queries.get_goal_by_id(goal_id, user_id)
+    if not goal:
+        await callback.answer("❌ Ціль не знайдено", show_alert=True)
+        return
+    
+    entries = await queries.get_goal_entries(goal_id, user_id, days=90)
+    
+    type_emojis = {'target': '🎯', 'metric': '📊'}
+    emoji = type_emojis.get(goal['goal_type'], '📌')
+    
+    text = f"📈 <b>Історія: {goal['title']}</b>\n\n"
+    
+    if not entries:
+        text += "<i>Записів поки немає</i>"
+    else:
+        for entry in entries[:20]:  # Показуємо останні 20
+            entry_date = entry.get('date', '')
+            try:
+                from datetime import datetime as dt
+                d = dt.fromisoformat(entry_date)
+                date_str = d.strftime("%d.%m")
+            except Exception:
+                date_str = entry_date
+            
+            value = entry.get('value', 0)
+            unit = goal.get('unit', '')
+            notes = entry.get('notes', '')
+            notes_str = f" — {notes}" if notes else ""
+            
+            text += f"  {date_str}: <b>{value}</b> {unit}{notes_str}\n"
+        
+        if len(entries) > 20:
+            text += f"\n<i>... та ще {len(entries) - 20} записів</i>"
+        
+        # Для Target: показати прогрес
+        if goal['goal_type'] == 'target':
+            current = goal.get('current_value', 0) or 0
+            target_v = goal.get('target_value', 1) or 1
+            pct = min(100, int(current / target_v * 100))
+            text += f"\n\n{emoji} Прогрес: {current}/{target_v} {unit} ({pct}%)"
+        
+        # Для Metric: показати поточне значення та діапазон
+        elif goal['goal_type'] == 'metric':
+            if entries:
+                latest = entries[0].get('value', 0)
+                min_v = goal.get('target_min') or '?'
+                max_v = goal.get('target_max') or '?'
+                text += f"\n\n{emoji} Поточне: <b>{latest}</b> (діапазон: {min_v}-{max_v})"
+    
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+    keyboard = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="➕ Додати запис", callback_data=f"goal:entry:{goal_id}"),
+            InlineKeyboardButton(text="◀️ Назад", callback_data=f"goal:view:{goal_id}")
+        ]
+    ])
+    
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=keyboard)
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("goal:complete:"))
 async def callback_goal_complete(callback: CallbackQuery):
     """Завершити ціль."""
@@ -555,7 +689,7 @@ async def callback_goal_complete(callback: CallbackQuery):
     
     if success:
         await callback.answer("✅ Ціль завершено!", show_alert=True)
-        await cmd_goals(callback.message)
+        await cmd_goals(callback.message, user_id=callback.from_user.id)
     else:
         await callback.answer("❌ Помилка", show_alert=True)
 
@@ -590,53 +724,100 @@ async def callback_goal_delete_confirm(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("goal:tasks:"))
 async def callback_goal_tasks(callback: CallbackQuery):
-    """Показати задачі проєкту."""
+    """Показати задачі проєкту з інтерактивними кнопками."""
     goal_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
     tasks = await queries.get_tasks_by_goal(goal_id, user_id)
     goal = await queries.get_goal_by_id(goal_id, user_id)
     
-    if not tasks:
-        await callback.answer("📭 Задач у проєкті немає", show_alert=True)
-        return
+    text = f"📁 <b>{goal['title'] if goal else 'Проєкт'}</b>\n\n📋 <b>Задачі:</b>\n"
     
-    text = f"📁 <b>{goal['title']}</b>\n\n📋 Задачі:\n"
+    if tasks:
+        priority_icons = {
+            0: "🔴", 1: "🟠", 2: "🟡", 3: "🟢",
+            'urgent': "🔴", 'high': "🟠", 'medium': "🟡", 'low': "🟢"
+        }
+        for task in tasks:
+            status = "✅" if task['is_completed'] else "⬜"
+            p = priority_icons.get(task.get('priority', 2), '🟡')
+            text += f"  {status} {p} [{task['id']}] {task['title']}\n"
+        
+        done = sum(1 for t in tasks if t['is_completed'])
+        text += f"\n📊 Виконано: {done}/{len(tasks)}"
+    else:
+        text += "  <i>Задач поки немає</i>"
     
-    for task in tasks:
-        status = "✅" if task['is_completed'] else "⬜"
-        text += f"  {status} [{task['id']}] {task['title']}\n"
+    # Клавіатура з задачами + дії
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
     
-    done = sum(1 for t in tasks if t['is_completed'])
-    text += f"\n📊 {done}/{len(tasks)}"
+    if tasks:
+        for task in tasks:
+            status = "✅" if task['is_completed'] else "⬜"
+            builder.button(
+                text=f"{status} {task['title'][:30]}",
+                callback_data=f"task:view:{task['id']}"
+            )
     
-    await callback.message.edit_text(text, parse_mode="HTML")
+    builder.adjust(1)
+    
+    # Дії
+    builder.row(
+        InlineKeyboardButton(text="➕ Додати задачу", callback_data=f"task:add:goal:{goal_id}"),
+        InlineKeyboardButton(text="◀️ До проєкту", callback_data=f"goal:view:{goal_id}")
+    )
+    
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=builder.as_markup())
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("goal:children:"))
 async def callback_goal_children(callback: CallbackQuery):
-    """Показати дочірні цілі проєкту."""
+    """Показати дочірні цілі проєкту з інтерактивними кнопками."""
     goal_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
     children = await queries.get_child_goals(goal_id, user_id)
     goal = await queries.get_goal_by_id(goal_id, user_id)
     
-    if not children:
-        await callback.answer("📭 Дочірніх цілей немає", show_alert=True)
-        return
-    
-    text = f"📁 <b>{goal['title']}</b>\n\n🎯 Дочірні цілі:\n"
-    
     type_emojis = {'project': '📁', 'habit': '✅', 'target': '🎯', 'metric': '📊'}
     
-    for child in children:
-        emoji = type_emojis.get(child['goal_type'], '🎯')
-        progress = child.get('progress', 0)
-        text += f"  {emoji} [{child['id']}] {child['title']} — {progress}%\n"
+    text = f"📁 <b>{goal['title'] if goal else 'Проєкт'}</b>\n\n🎯 <b>Дочірні цілі:</b>\n"
     
-    await callback.message.edit_text(text, parse_mode="HTML")
+    if children:
+        for child in children:
+            emoji = type_emojis.get(child['goal_type'], '🎯')
+            progress = child.get('progress', 0)
+            status = "✅" if child.get('status') == 'completed' else emoji
+            text += f"  {status} [{child['id']}] {child['title']} — {progress}%\n"
+    else:
+        text += "  <i>Дочірніх цілей поки немає</i>"
+    
+    # Клавіатура з цілями + дії
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
+    
+    if children:
+        for child in children:
+            emoji = type_emojis.get(child['goal_type'], '🎯')
+            progress = child.get('progress', 0)
+            builder.button(
+                text=f"{emoji} {child['title'][:25]} [{progress}%]",
+                callback_data=f"goal:view:{child['id']}"
+            )
+    
+    builder.adjust(1)
+    
+    # Дії
+    builder.row(
+        InlineKeyboardButton(text="➕ Додати ціль", callback_data=f"goal:add:parent:{goal_id}"),
+        InlineKeyboardButton(text="◀️ До проєкту", callback_data=f"goal:view:{goal_id}")
+    )
+    
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=builder.as_markup())
     await callback.answer()
 
 
@@ -923,14 +1104,28 @@ async def callback_goal_restore(callback: CallbackQuery) -> None:
     Callback: goal:restore:{goal_id}
     """
     goal_id = int(callback.data.split(":")[2])
+    user_id = callback.from_user.id
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_goal_direct(db, goal_id, is_completed=False)
-        goal = await get_goal_by_id_direct(db, goal_id)
-
-    locale = get_locale('uk')
-    await callback.answer(locale.GOALS['marked_active'], show_alert=False)
-    await _show_goal_view(callback.message, goal, locale)
+    # Використовуємо restore_goal який правильно ставить status='active'
+    success = await queries.restore_goal(goal_id, user_id)
+    
+    if success:
+        goal = await queries.get_goal_by_id(goal_id, user_id)
+        
+        # Перерахувати прогрес батьківського проєкту
+        if goal and goal.get('parent_id'):
+            await queries.recalculate_project_progress(goal['parent_id'], user_id)
+        
+        await callback.answer("✅ Ціль відновлено!", show_alert=True)
+        
+        # Повертаємо до списку цілей (або звичок)
+        if goal and goal.get('goal_type') == 'habit':
+            from bot.handlers.habits import cmd_habits
+            await cmd_habits(callback.message, user_id=user_id)
+        else:
+            await cmd_goals(callback.message, user_id=user_id)
+    else:
+        await callback.answer("❌ Помилка відновлення", show_alert=True)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

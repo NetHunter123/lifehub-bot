@@ -35,9 +35,12 @@ def get_tasks_list(tasks: List[Dict[str, Any]], page: int = 0, per_page: int = 5
     
     # Кнопки задач
     for task in page_tasks:
-        status = "✅" if task['is_completed'] else "⬜"
-        priority_icons = ["🔴", "🟠", "🟡", "🟢"]
-        priority = priority_icons[task.get('priority', 2)]
+        status = "✅" if task.get('is_completed') else ("🔄" if task.get('is_recurring') else "⬜")
+        priority_icons = {
+            0: "🔴", 1: "🟠", 2: "🟡", 3: "🟢",
+            'urgent': "🔴", 'high': "🟠", 'medium': "🟡", 'low': "🟢"
+        }
+        priority = priority_icons.get(task.get('priority', 2), '🟡')
         
         text = f"{status} {priority} {task['title'][:30]}"
         builder.button(text=text, callback_data=f"task:view:{task['id']}")

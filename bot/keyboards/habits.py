@@ -60,18 +60,30 @@ def get_habit_quick_actions(habit_id: int, is_done: bool = False) -> InlineKeybo
     return builder.as_markup()
 
 
-def get_habit_actions(habit_id: int) -> InlineKeyboardMarkup:
-    """Повні дії для звички."""
+def get_habit_actions(habit_id: int, today_status: str = None) -> InlineKeyboardMarkup:
+    """
+    Повні дії для звички.
+    today_status: None/pending, 'done', 'skipped'
+    """
     builder = InlineKeyboardBuilder()
     
-    builder.button(text="✅ Виконано", callback_data=f"habit:done:{habit_id}")
-    builder.button(text="⏭ Пропустити", callback_data=f"habit:skip:{habit_id}")
+    if today_status == 'done':
+        builder.button(text="↩️ Скасувати виконання", callback_data=f"habit:undone:{habit_id}")
+    elif today_status == 'skipped':
+        builder.button(text="↩️ Повернути", callback_data=f"habit:undone:{habit_id}")
+    else:
+        builder.button(text="✅ Виконано", callback_data=f"habit:done:{habit_id}")
+        builder.button(text="⏭ Пропустити", callback_data=f"habit:skip:{habit_id}")
+    
     builder.button(text="📊 Статистика", callback_data=f"habit:stats:{habit_id}")
     builder.button(text="✏️ Редагувати", callback_data=f"habit:edit:{habit_id}")
     builder.button(text="🗑 Видалити", callback_data=f"habit:delete:{habit_id}")
-    builder.button(text="◀️ Назад", callback_data="habits:today")
+    builder.button(text="◀️ Назад", callback_data="habits:list")
     
-    builder.adjust(2, 2, 2)
+    if today_status in ('done', 'skipped'):
+        builder.adjust(1, 2, 2, 1)
+    else:
+        builder.adjust(2, 2, 2)
     return builder.as_markup()
 
 
@@ -281,7 +293,7 @@ def get_days_select_keyboard(habit_id: int, selected_days: list = None) -> Inlin
 
     Args:
         habit_id: ID звички
-        selected_days: Список обраних днів (0=Пн, 6=Нд)
+        selected_days: Список обраних днів (1=Пн, 7=Нд, isoweekday)
 
     Returns:
         InlineKeyboardMarkup з днями тижня
@@ -290,13 +302,13 @@ def get_days_select_keyboard(habit_id: int, selected_days: list = None) -> Inlin
         selected_days = []
 
     days = [
-        (0, "Пн"),
-        (1, "Вт"),
-        (2, "Ср"),
-        (3, "Чт"),
-        (4, "Пт"),
-        (5, "Сб"),
-        (6, "Нд"),
+        (1, "Пн"),
+        (2, "Вт"),
+        (3, "Ср"),
+        (4, "Чт"),
+        (5, "Пт"),
+        (6, "Сб"),
+        (7, "Нд"),
     ]
 
     # Перший рядок: Пн-Чт

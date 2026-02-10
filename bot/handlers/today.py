@@ -35,9 +35,9 @@ router = Router()
 # ╚════════════════════════════════════════════════════════════════════════════╝
 
 @router.message(Command("today"))
-async def cmd_today(message: Message, sort_mode: str = 'time'):
+async def cmd_today(message: Message, sort_mode: str = 'time', user_id: int = None):
     """Показати dashboard на сьогодні."""
-    user_id = message.from_user.id
+    user_id = user_id or message.from_user.id
     
     schedule = await queries.get_today_schedule(user_id)
     
@@ -49,14 +49,9 @@ async def cmd_today(message: Message, sort_mode: str = 'time'):
         text = f"📅 <b>СЬОГОДНІ</b> — {weekday}, {date_str}\n\n{uk.TODAY['empty']}"
         
         # Додаємо інфо про цілі навіть на порожньому dashboard
-        goals = await queries.get_all_goals(user_id, status='active')
-        goals = [g for g in goals if g['goal_type'] in ('project', 'target', 'metric')]
-        if goals:
-            text += "\n\n🎯 <b>Активні цілі:</b>\n"
-            for g in goals[:5]:
-                progress = g.get('progress', 0)
-                emoji = {'project': '📁', 'target': '🎯', 'metric': '📊'}.get(g['goal_type'], '📌')
-                text += f"  {emoji} {g['title']} — {progress}%\n"
+        goals_text = await _render_goals_tree(user_id)
+        if goals_text:
+            text += f"\n\n🎯 <b>Цілі:</b>\n{goals_text}"
         
         await message.answer(text, parse_mode="HTML", reply_markup=kb.get_today_keyboard())
         return
@@ -84,21 +79,69 @@ async def cmd_today(message: Message, sort_mode: str = 'time'):
     percent = int(done_count / total_count * 100) if total_count > 0 else 0
     text += f"\n{uk.TODAY['progress'].format(done=done_count, total=total_count, percent=percent)}"
     
-    # Додаємо секцію активних цілей
-    goals = await queries.get_all_goals(user_id, status='active')
-    goals = [g for g in goals if g['goal_type'] in ('project', 'target', 'metric')]
-    if goals:
-        text += "\n\n🎯 <b>Цілі:</b>\n"
-        for g in goals[:5]:
-            progress = g.get('progress', 0)
-            emoji = {'project': '📁', 'target': '🎯', 'metric': '📊'}.get(g['goal_type'], '📌')
-            text += f"  {emoji} {g['title']} — {progress}%\n"
+    # Додаємо секцію активних цілей з ієрархією
+    goals_text = await _render_goals_tree(user_id)
+    if goals_text:
+        text += f"\n\n🎯 <b>Цілі:</b>\n{goals_text}"
     
     await message.answer(
         text,
         parse_mode="HTML",
         reply_markup=kb.get_today_keyboard(sort_mode)
     )
+
+
+async def _render_goals_tree(user_id: int) -> str:
+    """
+    Рендерить дерево цілей для dashboard.
+    Повертає текст з ієрархією або пустий рядок якщо цілей немає.
+    """
+    all_goals = await queries.get_all_goals(user_id, status='active')
+    goals = [g for g in all_goals if g['goal_type'] in ('project', 'target', 'metric')]
+    
+    if not goals:
+        return ""
+    
+    type_emojis = {'project': '📁', 'target': '🎯', 'metric': '📊'}
+    
+    # Будуємо дерево
+    goals_by_id = {g['id']: g for g in goals}
+    root_goals = []
+    children_map = {}
+    
+    for g in goals:
+        pid = g.get('parent_id')
+        if pid and pid in goals_by_id:
+            children_map.setdefault(pid, []).append(g)
+        else:
+            root_goals.append(g)
+    
+    lines = []
+    
+    def _render(goal, depth=0):
+        indent = "  " * depth + ("├ " if depth > 0 else "")
+        emoji = type_emojis.get(goal['goal_type'], '📌')
+        
+        if goal['goal_type'] == 'target':
+            current = goal.get('current_value', 0) or 0
+            target_v = goal.get('target_value', 1) or 1
+            unit = goal.get('unit', '')
+            lines.append(f"{indent}{emoji} {goal['title']} — {current}/{target_v} {unit}")
+        elif goal['goal_type'] == 'metric':
+            min_v = goal.get('target_min') or '?'
+            max_v = goal.get('target_max') or '?'
+            lines.append(f"{indent}{emoji} {goal['title']} ({min_v}-{max_v})")
+        else:
+            progress = goal.get('progress', 0)
+            lines.append(f"{indent}{emoji} {goal['title']} — {progress}%")
+        
+        for child in children_map.get(goal['id'], []):
+            _render(child, depth + 1)
+    
+    for g in root_goals:
+        _render(g)
+    
+    return "\n".join(lines)
 
 
 async def _format_by_time(schedule: dict, weekday: str, date_str: str) -> str:
@@ -197,8 +240,12 @@ def _format_timeline_item(item: dict, show_type: bool = True) -> str:
     # Пріоритет для tasks
     priority_str = ""
     if item_type == 'task':
-        priority_icons = ["🔴", "🟠", "🟡", "🟢"]
-        priority_str = f"{priority_icons[item.get('priority', 2)]} "
+        priority_map = {
+            0: "🔴", 1: "🟠", 2: "🟡", 3: "🟢",
+            'urgent': "🔴", 'high': "🟠", 'medium': "🟡", 'low': "🟢"
+        }
+        p = item.get('priority', 2)
+        priority_str = f"{priority_map.get(p, '🟡')} "
     
     # Фіксований час
     fixed_str = ""
@@ -234,7 +281,7 @@ def _format_timeline_item(item: dict, show_type: bool = True) -> str:
 @router.callback_query(F.data == "today:refresh")
 async def callback_today_refresh(callback: CallbackQuery):
     """Оновити dashboard."""
-    await cmd_today(callback.message)
+    await cmd_today(callback.message, user_id=callback.from_user.id)
     await callback.answer("🔄 Оновлено")
 
 
@@ -242,7 +289,7 @@ async def callback_today_refresh(callback: CallbackQuery):
 async def callback_today_sort(callback: CallbackQuery):
     """Змінити режим сортування."""
     sort_mode = callback.data.replace("today:sort:", "")
-    await cmd_today(callback.message, sort_mode=sort_mode)
+    await cmd_today(callback.message, sort_mode=sort_mode, user_id=callback.from_user.id)
     await callback.answer()
 
 
@@ -261,7 +308,7 @@ async def callback_recurring_done(callback: CallbackQuery):
     success = await queries.complete_occurrence(task_id, user_id)
     
     if success:
-        task = await queries.get_task_by_id(task_id, user_id)
+        task = await queries.get_task_by_id_standalone(task_id, user_id)
         occ = await queries.get_or_create_occurrence(task_id, user_id)
         
         await callback.answer(
@@ -271,7 +318,7 @@ async def callback_recurring_done(callback: CallbackQuery):
             ),
             show_alert=True
         )
-        await cmd_today(callback.message)
+        await cmd_today(callback.message, user_id=callback.from_user.id)
     else:
         await callback.answer("❌ Помилка", show_alert=True)
 
@@ -286,12 +333,12 @@ async def callback_recurring_skip(callback: CallbackQuery):
     success = await queries.skip_occurrence(task_id, user_id)
     
     if success:
-        task = await queries.get_task_by_id(task_id, user_id)
+        task = await queries.get_task_by_id_standalone(task_id, user_id)
         await callback.answer(
             uk.RECURRING['marked_skip'].format(title=task['title'] if task else ''),
             show_alert=True
         )
-        await cmd_today(callback.message)
+        await cmd_today(callback.message, user_id=callback.from_user.id)
     else:
         await callback.answer("❌ Помилка", show_alert=True)
 
@@ -314,7 +361,7 @@ async def callback_recurring_undone(callback: CallbackQuery):
         await db.close()
     
     await callback.answer("↩️ Скасовано")
-    await cmd_today(callback.message)
+    await cmd_today(callback.message, user_id=callback.from_user.id)
 
 
 @router.callback_query(F.data.startswith("recurring:unskip:"))
@@ -327,7 +374,7 @@ async def callback_recurring_unskip(callback: CallbackQuery):
     
     if success:
         await callback.answer("↩️ Повернуто")
-        await cmd_today(callback.message)
+        await cmd_today(callback.message, user_id=callback.from_user.id)
     else:
         await callback.answer("❌ Помилка", show_alert=True)
 
@@ -338,7 +385,7 @@ async def callback_recurring_stats(callback: CallbackQuery):
     task_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
-    task = await queries.get_task_by_id(task_id, user_id)
+    task = await queries.get_task_by_id_standalone(task_id, user_id)
     stats = await queries.get_task_occurrence_stats(task_id)
     
     if not task:
@@ -363,6 +410,22 @@ async def callback_recurring_stats(callback: CallbackQuery):
 # ║                         MORNING/EVENING REMINDERS                            ║
 # ╚════════════════════════════════════════════════════════════════════════════╝
 
+# ╔════════════════════════════════════════════════════════════════════════════╗
+# ║                     РАНКОВИЙ / ВЕЧІРНІЙ ОГЛЯД                                ║
+# ╚════════════════════════════════════════════════════════════════════════════╝
+
+@router.message(Command("morning"))
+async def cmd_morning(message: Message):
+    """Примусово показати ранковий огляд."""
+    await send_morning_review(message.from_user.id, message.bot)
+
+
+@router.message(Command("evening"))
+async def cmd_evening(message: Message):
+    """Примусово показати вечірній підсумок."""
+    await send_evening_summary(message.from_user.id, message.bot)
+
+
 async def send_morning_review(user_id: int, bot) -> None:
     """
     Ранковий огляд (08:00).
@@ -379,11 +442,14 @@ async def send_morning_review(user_id: int, bot) -> None:
     tasks = schedule['one_time_tasks']
     if tasks:
         text += f"📋 <b>Задачі ({len(tasks)}):</b>\n"
+        priority_icons = {
+            0: "🔴", 1: "🟠", 2: "🟡", 3: "🟢",
+            'urgent': "🔴", 'high': "🟠", 'medium': "🟡", 'low': "🟢"
+        }
         for t in tasks[:5]:
-            priority_icons = ["🔴", "🟠", "🟡", "🟢"]
-            priority = priority_icons[t.get('priority', 2)]
+            p_icon = priority_icons.get(t.get('priority', 2), '🟡')
             time_str = f" — {t['scheduled_time']}" if t.get('scheduled_time') else ""
-            text += f"  {priority} [{t['id']}] {t['title']}{time_str}\n"
+            text += f"  {p_icon} [{t['id']}] {t['title']}{time_str}\n"
         if len(tasks) > 5:
             text += f"  ... та ще {len(tasks) - 5}\n"
         text += "\n"
@@ -470,17 +536,45 @@ async def callback_start_day(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith("today:snooze:"))
 async def callback_snooze(callback: CallbackQuery):
-    """Відкласти нагадування."""
+    """Відкласти нагадування через APScheduler."""
     minutes = int(callback.data.split(":")[-1])
-    await callback.message.edit_text(f"⏰ Нагадаю через {minutes} хвилин...")
+    user_id = callback.from_user.id
+    
+    try:
+        from bot.services.scheduler import schedule_snooze
+        await schedule_snooze(user_id, callback.bot, minutes)
+        await callback.message.edit_text(f"⏰ Нагадаю через {minutes} хвилин!")
+    except ImportError:
+        await callback.message.edit_text(f"⏰ Нагадаю через {minutes} хвилин...\n<i>(scheduler не підключений)</i>", parse_mode="HTML")
+    
     await callback.answer()
-    # TODO: Реалізувати через APScheduler
 
 
 @router.callback_query(F.data == "today:note")
 async def callback_today_note(callback: CallbackQuery):
     """Додати нотатку до дня."""
     await callback.answer("📝 В розробці...", show_alert=True)
+
+
+@router.callback_query(F.data.startswith("reminder:snooze:"))
+async def callback_reminder_snooze(callback: CallbackQuery):
+    """
+    Відкласти нагадування звички.
+    Callback: reminder:snooze:{habit_id}:{minutes}
+    """
+    parts = callback.data.split(":")
+    habit_id = int(parts[2])
+    minutes = int(parts[3])
+    user_id = callback.from_user.id
+    
+    try:
+        from bot.services.scheduler import schedule_snooze
+        await schedule_snooze(user_id, callback.bot, minutes, habit_id=habit_id)
+        await callback.message.edit_text(f"⏰ Нагадаю через {minutes} хвилин!")
+    except Exception as e:
+        await callback.message.edit_text(f"⏰ Помилка: {str(e)[:100]}")
+    
+    await callback.answer()
 
 
 @router.callback_query(F.data == "today:plan_tomorrow")

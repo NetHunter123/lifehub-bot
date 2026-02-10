@@ -36,7 +36,6 @@ from bot.database.queries import (
     get_habit_stats,
     get_habit_by_id,
     update_habit,
-    is_habit_done_today,
 )
 from bot.keyboards.habits import (
     get_habit_edit_keyboard,
@@ -45,7 +44,6 @@ from bot.keyboards.habits import (
     get_habit_time_edit_keyboard,
     get_duration_edit_keyboard,
     get_parent_select_keyboard,
-    get_habit_view_keyboard,
 )
 
 router = Router()
@@ -60,20 +58,31 @@ TIME_PATTERN = re.compile(r'^(\d{1,2}):(\d{2})$')
 # ╚════════════════════════════════════════════════════════════════════════════╝
 
 @router.message(Command("habits"))
-async def cmd_habits(message: Message):
+async def cmd_habits(message: Message, user_id: int = None):
     """Показати звички на сьогодні."""
-    user_id = message.from_user.id
+    user_id = user_id or message.from_user.id
     habits = await queries.get_habits_today(user_id)
     
     if not habits:
         from aiogram.utils.keyboard import InlineKeyboardBuilder
         builder = InlineKeyboardBuilder()
         builder.button(text="➕ Додати звичку", callback_data="habit:add")
-        await message.answer(
-            f"{uk.HABITS['title_today']}\n\n{uk.HABITS['empty']}",
-            parse_mode="HTML",
-            reply_markup=builder.as_markup()
-        )
+        
+        text = f"{uk.HABITS['title_today']}\n\n{uk.HABITS['empty']}"
+        
+        # Перевіряємо чи є архівовані/завершені звички
+        all_habits = await queries.get_all_goals(user_id, status='completed')
+        archived_habits = [g for g in all_habits if g['goal_type'] == 'habit']
+        if archived_habits:
+            text += f"\n\n📦 <i>Архівовано звичок: {len(archived_habits)}</i>"
+            for h in archived_habits[:5]:
+                builder.button(
+                    text=f"↩️ {h['title'][:25]}",
+                    callback_data=f"goal:restore:{h['id']}"
+                )
+            builder.adjust(1)
+        
+        await message.answer(text, parse_mode="HTML", reply_markup=builder.as_markup())
         return
     
     today = date.today()
@@ -111,6 +120,73 @@ async def cmd_habits(message: Message):
         parse_mode="HTML",
         reply_markup=kb.get_habits_today(habits)
     )
+
+
+@router.message(Command("habits_all"))
+async def cmd_habits_all(message: Message, user_id: int = None):
+    """Показати ВСІ звички (не лише сьогоднішні)."""
+    user_id = user_id or message.from_user.id
+    
+    # Всі активні звички
+    all_habits = await queries.get_goals_by_type(user_id, 'habit', status='active')
+    
+    if not all_habits:
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Додати звичку", callback_data="habit:add")
+        
+        text = "✅ <b>Мої звички</b>\n\n📭 Звичок немає."
+        
+        # Перевіряємо чи є архівовані
+        archived = await queries.get_goals_by_type(user_id, 'habit', status='completed')
+        if archived:
+            text += f"\n\n📦 <i>Архівовано: {len(archived)}</i>"
+            for h in archived[:5]:
+                builder.button(
+                    text=f"↩️ {h['title'][:25]}",
+                    callback_data=f"goal:restore:{h['id']}"
+                )
+            builder.adjust(1)
+        
+        await message.answer(text, parse_mode="HTML", reply_markup=builder.as_markup())
+        return
+    
+    freq_labels = {'daily': 'Щодня', 'weekdays': 'По буднях', 'custom': 'Обрані дні'}
+    
+    text = f"✅ <b>Мої звички</b> ({len(all_habits)})\n\n"
+    
+    for habit in all_habits:
+        streak = habit.get('current_streak', 0)
+        streak_text = f" 🔥{streak}" if streak > 0 else ""
+        freq = freq_labels.get(habit.get('frequency'), '—')
+        time_text = f" ⏰ {habit['reminder_time']}" if habit.get('reminder_time') else ""
+        
+        text += f"✅ <b>{habit['title']}</b>{streak_text}\n"
+        text += f"    📅 {freq}{time_text}\n"
+        if habit.get('longest_streak', 0) > 0:
+            text += f"    🏆 Найдовша серія: {habit['longest_streak']} днів\n"
+        text += "\n"
+    
+    # Клавіатура — кожна звичка клікабельна
+    from aiogram.utils.keyboard import InlineKeyboardBuilder
+    from aiogram.types import InlineKeyboardButton
+    builder = InlineKeyboardBuilder()
+    
+    for habit in all_habits:
+        streak = habit.get('current_streak', 0)
+        streak_text = f" 🔥{streak}" if streak > 0 else ""
+        builder.button(
+            text=f"✅ {habit['title'][:25]}{streak_text}",
+            callback_data=f"habit:view:{habit['id']}"
+        )
+    
+    builder.adjust(1)
+    builder.row(
+        InlineKeyboardButton(text="➕ Додати звичку", callback_data="habit:add"),
+        InlineKeyboardButton(text="📅 Сьогодні", callback_data="habits:today")
+    )
+    
+    await message.answer(text, parse_mode="HTML", reply_markup=builder.as_markup())
 
 
 @router.message(Command("habit_add"))
@@ -331,7 +407,17 @@ async def _create_habit(callback: CallbackQuery, state: FSMContext):
         parent=parent_str
     )
     
-    await callback.message.edit_text(text, parse_mode="HTML")
+    # Inline кнопки "що далі?"
+    from bot.keyboards.common import get_after_habit_created
+    next_kb = get_after_habit_created()
+    
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=next_kb)
+    
+    # Повертаємо головне ReplyKeyboard меню
+    await callback.message.answer(
+        "👆 Обери наступну дію або повернись до меню:",
+        reply_markup=get_main_menu()
+    )
     await callback.answer("✅ Звичку створено!")
 
 
@@ -355,8 +441,15 @@ async def callback_habit_add(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "habits:today")
 async def callback_habits_today(callback: CallbackQuery):
+    """Повернутись до списку звичок (з today dashboard)."""
+    await cmd_habits(callback.message, user_id=callback.from_user.id)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "habits:list")
+async def callback_habits_list(callback: CallbackQuery):
     """Повернутись до списку звичок."""
-    await cmd_habits(callback.message)
+    await cmd_habits(callback.message, user_id=callback.from_user.id)
     await callback.answer()
 
 
@@ -372,29 +465,51 @@ async def callback_habit_view(callback: CallbackQuery):
         await callback.answer("❌ Звичку не знайдено", show_alert=True)
         return
     
-    freq_labels = {
-        'daily': 'Щодня',
-        'weekdays': 'По буднях (Пн-Пт)',
-        'custom': 'Обрані дні'
-    }
+    # Перевіряємо статус на сьогодні
+    today_status = habit.get('today_status')
+    if not today_status:
+        from bot.database.queries import get_habit_logs
+        logs = await queries.get_habit_logs(habit_id, user_id, days=1)
+        if logs:
+            today_status = logs[0].get('status')
     
-    text = f"""
-✅ <b>{habit['title']}</b>
-
-🔥 Поточна серія: <b>{habit.get('current_streak', 0)}</b> днів
-🏆 Найдовша: <b>{habit.get('longest_streak', 0)}</b> днів
-
-📅 Частота: {freq_labels.get(habit.get('frequency'), habit.get('frequency'))}
-⏰ Час: {habit.get('reminder_time') or 'Не вказано'}
-⏱ Тривалість: {habit.get('duration_minutes') or '—'} хв
-"""
+    locale = get_locale('uk')
+    text = _format_habit_view(habit, locale)
+    
+    # Додаємо статус сьогодні
+    if today_status == 'done':
+        text = text.replace("</b>\n", "</b>\n✅ <i>Виконано сьогодні</i>\n", 1)
+    elif today_status == 'skipped':
+        text = text.replace("</b>\n", "</b>\n⏭ <i>Пропущено сьогодні</i>\n", 1)
     
     await callback.message.edit_text(
         text,
         parse_mode="HTML",
-        reply_markup=kb.get_habit_actions(habit_id)
+        reply_markup=kb.get_habit_actions(habit_id, today_status=today_status)
     )
     await callback.answer()
+
+
+async def _render_habit_view(message, habit_id: int, user_id: int, today_status: str = None):
+    """Спільна функція рендеру view звички (без callback.answer)."""
+    habit = await queries.get_goal_by_id(habit_id, user_id)
+    if not habit:
+        return
+    
+    locale = get_locale('uk')
+    text = _format_habit_view(habit, locale)
+    
+    # Додаємо статус сьогодні
+    if today_status == 'done':
+        text = text.replace("</b>\n", "</b>\n✅ <i>Виконано сьогодні</i>\n", 1)
+    elif today_status == 'skipped':
+        text = text.replace("</b>\n", "</b>\n⏭ <i>Пропущено сьогодні</i>\n", 1)
+    
+    await message.edit_text(
+        text,
+        parse_mode="HTML",
+        reply_markup=kb.get_habit_actions(habit_id, today_status=today_status)
+    )
 
 
 @router.callback_query(F.data.startswith("habit:done:"))
@@ -414,7 +529,8 @@ async def callback_habit_done(callback: CallbackQuery):
         show_alert=True
     )
     
-    await cmd_habits(callback.message)
+    # Оновлюємо view звички — тепер з кнопкою "Скасувати"
+    await _render_habit_view(callback.message, habit_id, user_id, today_status='done')
 
 
 @router.callback_query(F.data.startswith("habit:skip:"))
@@ -433,7 +549,8 @@ async def callback_habit_skip(callback: CallbackQuery):
         show_alert=True
     )
     
-    await cmd_habits(callback.message)
+    # Оновлюємо view звички — тепер з кнопкою "Повернути"
+    await _render_habit_view(callback.message, habit_id, user_id, today_status='skipped')
 
 
 @router.callback_query(F.data.startswith("habit:undone:"))
@@ -454,8 +571,13 @@ async def callback_habit_undone(callback: CallbackQuery):
     finally:
         await db.close()
     
+    # Перераховуємо streak (окреме з'єднання)
+    await queries._update_habit_streak(habit_id, user_id)
+    
     await callback.answer("↩️ Скасовано")
-    await cmd_habits(callback.message)
+    
+    # Повертаємо на view з кнопками "Виконано / Пропустити"
+    await _render_habit_view(callback.message, habit_id, user_id, today_status=None)
 
 
 @router.callback_query(F.data == "habit:all_done")
@@ -471,12 +593,12 @@ async def callback_habit_all_done(callback: CallbackQuery):
             count += 1
     
     await callback.answer(f"✅ Позначено {count} звичок")
-    await cmd_habits(callback.message)
+    await cmd_habits(callback.message, user_id=callback.from_user.id)
 
 
 @router.callback_query(F.data.startswith("habit:stats:"))
 async def callback_habit_stats(callback: CallbackQuery):
-    """Показати статистику звички."""
+    """Показати статистику звички з календарем місяця."""
     habit_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
@@ -497,12 +619,64 @@ async def callback_habit_stats(callback: CallbackQuery):
         total_done=stats.get('total_done', 0)
     )
     
+    # Будуємо календар поточного місяця
+    calendar_text = await _build_month_calendar_async(habit_id, user_id)
+    if calendar_text:
+        text += calendar_text
+    
     await callback.message.edit_text(
         text,
         parse_mode="HTML",
         reply_markup=kb.get_stats_keyboard(habit_id)
     )
     await callback.answer()
+
+
+async def _build_month_calendar_async(habit_id: int, user_id: int) -> str:
+    """Асинхронно будує текстовий календар місяця для звички."""
+    import calendar
+    today = date.today()
+    
+    # Отримуємо логи за поточний місяць
+    logs = await queries.get_habit_logs(habit_id, user_id, days=today.day)
+    log_map = {}
+    for log in logs:
+        log_date = log.get('date', '')
+        if log_date.startswith(today.strftime('%Y-%m')):
+            day_num = int(log_date.split('-')[2])
+            log_map[day_num] = log['status']
+    
+    # Заголовок
+    month_names = [
+        '', 'Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень',
+        'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'
+    ]
+    text = f"\n📅 <b>{month_names[today.month]} {today.year}</b>\n"
+    text += "<code>Пн Вт Ср Чт Пт Сб Нд\n"
+    
+    # Перший день місяця (isoweekday: 1=Пн, 7=Нд)
+    first_weekday = date(today.year, today.month, 1).isoweekday()
+    days_in_month = calendar.monthrange(today.year, today.month)[1]
+    
+    # Відступ для першого рядка
+    text += "   " * (first_weekday - 1)
+    
+    for day in range(1, days_in_month + 1):
+        if day > today.day:
+            symbol = "⬜"  # Майбутнє
+        elif day in log_map:
+            symbol = "✅" if log_map[day] == 'done' else "⏭" if log_map[day] == 'skipped' else "❌"
+        else:
+            symbol = "❌" if day < today.day else "⬜"
+        
+        text += f"{symbol} "
+        
+        weekday = date(today.year, today.month, day).isoweekday()
+        if weekday == 7:  # Неділя — новий рядок
+            text += "\n"
+    
+    text += "</code>"
+    return text
 
 
 @router.callback_query(F.data.startswith("habit:delete:"))
@@ -666,18 +840,22 @@ async def callback_habit_set_frequency(callback: CallbackQuery, state: FSMContex
         await callback.answer()
         return
 
-    # Маппінг частоти на schedule_days
+    # Маппінг частоти — оновлюємо і frequency, і schedule_days
     if frequency == "daily":
-        schedule_days = None  # NULL означає щодня
+        new_freq = "daily"
+        schedule_days = None
     elif frequency == "weekdays":
-        schedule_days = "0,1,2,3,4"  # Пн-Пт
+        new_freq = "weekdays"
+        schedule_days = None  # query перевіряє frequency='weekdays'
     elif frequency == "weekends":
-        schedule_days = "5,6"  # Сб-Нд
+        new_freq = "custom"
+        schedule_days = "6,7"
     else:
+        new_freq = "daily"
         schedule_days = None
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, schedule_days=schedule_days)
+        await update_habit(db, habit_id, frequency=new_freq, schedule_days=schedule_days)
         habit = await get_habit_by_id(db, habit_id)
 
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
@@ -722,16 +900,22 @@ async def callback_habit_save_days(callback: CallbackQuery, state: FSMContext) -
     data = await state.get_data()
     selected_days = data.get('selected_days', [])
 
-    # Якщо всі дні обрані — це щодня (NULL)
+    # Якщо всі дні обрані — це щодня
     if len(selected_days) == 7:
+        new_freq = "daily"
+        schedule_days = None
+    elif sorted(selected_days) == [1, 2, 3, 4, 5]:
+        new_freq = "weekdays"
         schedule_days = None
     elif selected_days:
+        new_freq = "custom"
         schedule_days = ','.join(str(d) for d in sorted(selected_days))
     else:
-        schedule_days = None  # Якщо нічого не обрано — щодня
+        new_freq = "daily"
+        schedule_days = None
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, schedule_days=schedule_days)
+        await update_habit(db, habit_id, frequency=new_freq, schedule_days=schedule_days)
         habit = await get_habit_by_id(db, habit_id)
 
     locale = get_locale('uk')
@@ -825,44 +1009,6 @@ async def callback_habit_set_parent(callback: CallbackQuery, state: FSMContext) 
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
     await _show_habit_view(callback.message, habit, locale)
     await state.clear()
-
-
-@router.callback_query(F.data.startswith("habit:stats:"))
-async def callback_habit_stats(callback: CallbackQuery) -> None:
-    """
-    Показати статистику звички.
-    Callback: habit:stats:{habit_id}
-    """
-    habit_id = int(callback.data.split(":")[2])
-
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        habit = await get_habit_by_id(db, habit_id)
-        stats = await get_habit_stats(db, habit_id)
-
-    if not habit:
-        await callback.answer("❌ Звичку не знайдено", show_alert=True)
-        return
-
-    locale = get_locale('uk')
-
-    text = locale.HABITS['stats_template'].format(
-        title=habit['title'],
-        current_streak=habit.get('current_streak', 0),
-        longest_streak=habit.get('longest_streak', 0),
-        month_done=stats.get('month_done', 0),
-        month_total=stats.get('month_total', 0),
-        month_rate=stats.get('month_rate', 0),
-        total_done=stats.get('total_done', 0),
-    )
-
-    # Кнопка назад
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="◀️ Назад", callback_data=f"habit:view:{habit_id}")]
-    ])
-
-    await callback.message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
-    await callback.answer()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -975,11 +1121,12 @@ async def _show_habit_view(message, habit: dict, locale) -> None:
     """Показати перегляд звички (edit_text версія)."""
     text = _format_habit_view(habit, locale)
 
-    # Перевіряємо чи виконана сьогодні
+    # Отримуємо повний статус (done/skipped/None)
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        is_done = await is_habit_done_today(db, habit['id'])
+        from bot.database.queries import get_habit_today_status
+        today_status = await get_habit_today_status(db, habit['id'])
 
-    keyboard = get_habit_view_keyboard(habit['id'], is_done_today=is_done)
+    keyboard = kb.get_habit_actions(habit['id'], today_status=today_status)
     await message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
 
 
@@ -988,9 +1135,10 @@ async def _show_habit_view_message(message: Message, habit: dict, locale) -> Non
     text = _format_habit_view(habit, locale)
 
     async with aiosqlite.connect(DATABASE_PATH) as db:
-        is_done = await is_habit_done_today(db, habit['id'])
+        from bot.database.queries import get_habit_today_status
+        today_status = await get_habit_today_status(db, habit['id'])
 
-    keyboard = get_habit_view_keyboard(habit['id'], is_done_today=is_done)
+    keyboard = kb.get_habit_actions(habit['id'], today_status=today_status)
     await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
 
 
@@ -998,19 +1146,24 @@ def _format_habit_view(habit: dict, locale) -> str:
     """Форматувати текст перегляду звички."""
     lines = [locale.HABITS['view_title'].format(title=habit['title']), ""]
 
-    # Частота
+    # Частота — перевіряємо frequency field, потім schedule_days
+    frequency = habit.get('frequency', 'daily')
     schedule_days = habit.get('schedule_days')
-    if schedule_days is None:
+    
+    if frequency == 'daily':
         freq_text = locale.HABITS['freq_daily']
-    elif schedule_days == "0,1,2,3,4":
+    elif frequency == 'weekdays':
         freq_text = locale.HABITS['freq_weekdays']
-    elif schedule_days == "5,6":
-        freq_text = locale.HABITS['freq_weekends']
+    elif frequency == 'custom' and schedule_days:
+        if schedule_days == "6,7":
+            freq_text = locale.HABITS['freq_weekends']
+        else:
+            days_map = {1: 'Пн', 2: 'Вт', 3: 'Ср', 4: 'Чт', 5: 'Пт', 6: 'Сб', 7: 'Нд'}
+            day_nums = [int(d) for d in schedule_days.split(',') if d.strip().isdigit()]
+            days_str = ', '.join(days_map.get(d, '?') for d in day_nums)
+            freq_text = locale.HABITS['freq_custom'].format(days=days_str)
     else:
-        days_map = {0: 'Пн', 1: 'Вт', 2: 'Ср', 3: 'Чт', 4: 'Пт', 5: 'Сб', 6: 'Нд'}
-        day_nums = [int(d) for d in schedule_days.split(',') if d.strip().isdigit()]
-        days_str = ', '.join(days_map.get(d, '?') for d in day_nums)
-        freq_text = locale.HABITS['freq_custom'].format(days=days_str)
+        freq_text = locale.HABITS['freq_daily']
 
     lines.append(locale.HABITS['view_frequency'].format(frequency=freq_text))
 

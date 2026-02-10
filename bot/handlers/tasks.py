@@ -42,14 +42,30 @@ router = Router()
 DATE_PATTERN = re.compile(r'^(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?$')
 TIME_PATTERN = re.compile(r'^(\d{1,2}):(\d{2})$')
 
+# Безпечне отримання пріоритету (підтримує і int, і string)
+PRIORITY_LABELS = ["🔴 Терміново", "🟠 Високий", "🟡 Середній", "🟢 Низький"]
+PRIORITY_STR_MAP = {'urgent': 0, 'high': 1, 'medium': 2, 'low': 3}
+
+def _safe_priority(p) -> int:
+    """Конвертує будь-який формат пріоритету в int."""
+    if isinstance(p, str):
+        return PRIORITY_STR_MAP.get(p, 2)
+    if isinstance(p, int) and 0 <= p <= 3:
+        return p
+    return 2
+
+def _priority_label(p) -> str:
+    """Повертає мітку пріоритету."""
+    return PRIORITY_LABELS[_safe_priority(p)]
+
 # ╔════════════════════════════════════════════════════════════════════════════╗
 # ║                              КОМАНДИ                                         ║
 # ╚════════════════════════════════════════════════════════════════════════════╝
 
 @router.message(Command("tasks"))
-async def cmd_tasks(message: Message):
+async def cmd_tasks(message: Message, user_id: int = None):
     """Показати задачі на сьогодні."""
-    user_id = message.from_user.id
+    user_id = user_id or message.from_user.id
     tasks = await queries.get_tasks_today(user_id)
     
     if not tasks:
@@ -65,9 +81,12 @@ async def cmd_tasks(message: Message):
     
     # Групуємо по пріоритету
     priority_groups = {0: [], 1: [], 2: [], 3: []}
+    priority_str_map = {'urgent': 0, 'high': 1, 'medium': 2, 'low': 3}
     for task in tasks:
         p = task.get('priority', 2)
-        priority_groups[p].append(task)
+        if isinstance(p, str):
+            p = priority_str_map.get(p, 2)
+        priority_groups.get(p, priority_groups[2]).append(task)
     
     priority_labels = [
         ("🔴 Терміново:", 0),
@@ -99,6 +118,62 @@ async def cmd_tasks(message: Message):
     done = sum(1 for t in tasks if t['is_completed'])
     total = len(tasks)
     text += f"\n{uk.TASKS['completed_count'].format(done=done, total=total)}"
+    
+    await message.answer(
+        text,
+        parse_mode="HTML",
+        reply_markup=kb.get_tasks_list(tasks)
+    )
+
+
+@router.message(Command("tasks_all"))
+async def cmd_tasks_all(message: Message, user_id: int = None):
+    """Показати ВСІ активні задачі."""
+    user_id = user_id or message.from_user.id
+    tasks = await queries.get_tasks_all(user_id, include_completed=False)
+    
+    if not tasks:
+        from aiogram.utils.keyboard import InlineKeyboardBuilder
+        builder = InlineKeyboardBuilder()
+        builder.button(text="➕ Додати задачу", callback_data="task:add")
+        await message.answer(
+            "📋 <b>Усі задачі</b>\n\n📭 Активних задач немає.",
+            parse_mode="HTML",
+            reply_markup=builder.as_markup()
+        )
+        return
+    
+    text = f"📋 <b>Усі задачі</b> ({len(tasks)})\n\n"
+    
+    # Групуємо по пріоритету
+    priority_groups = {0: [], 1: [], 2: [], 3: []}
+    for task in tasks:
+        p = task.get('priority', 2)
+        if isinstance(p, str):
+            p = {'urgent': 0, 'high': 1, 'medium': 2, 'low': 3}.get(p, 2)
+        priority_groups[p].append(task)
+    
+    priority_labels = [
+        ("🔴 Терміново:", 0),
+        ("🟠 Високий:", 1),
+        ("🟡 Середній:", 2),
+        ("🟢 Низький:", 3),
+    ]
+    
+    for label, priority in priority_labels:
+        group_tasks = priority_groups[priority]
+        if group_tasks:
+            text += f"<b>{label}</b>\n"
+            for t in group_tasks:
+                recurring_str = " 🔄" if t.get('is_recurring') else ""
+                deadline_str = ""
+                if t.get('deadline') and not t.get('is_recurring'):
+                    deadline_str = f" 📅 {t['deadline']}"
+                goal_str = ""
+                if t.get('goal_title'):
+                    goal_str = f" → 📁 {t['goal_title']}"
+                text += f"  • [{t['id']}] {t['title']}{recurring_str}{deadline_str}{goal_str}\n"
+            text += "\n"
     
     await message.answer(
         text,
@@ -440,7 +515,17 @@ async def _create_task(callback: CallbackQuery, state: FSMContext):
         recurring=recurring_str
     )
     
-    await callback.message.edit_text(text, parse_mode="HTML")
+    # Inline кнопки "що далі?"
+    from bot.keyboards.common import get_after_task_created
+    next_kb = get_after_task_created(goal_id=data.get('goal_id'))
+    
+    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=next_kb)
+    
+    # Повертаємо головне ReplyKeyboard меню
+    await callback.message.answer(
+        "👆 Обери наступну дію або повернись до меню:",
+        reply_markup=get_main_menu()
+    )
     await callback.answer("✅ Задачу створено!")
 
 
@@ -462,6 +547,35 @@ async def callback_task_add(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
+@router.callback_query(F.data.startswith("task:add:goal:"))
+async def callback_task_add_to_goal(callback: CallbackQuery, state: FSMContext):
+    """Додати задачу прив'язану до конкретного проєкту."""
+    goal_id = int(callback.data.split(":")[-1])
+    user_id = callback.from_user.id
+    
+    goal = await queries.get_goal_by_id(goal_id, user_id)
+    goal_title = goal['title'] if goal else 'Проєкт'
+    
+    await state.clear()
+    # Зберігаємо goal_id щоб пропустити крок вибору проєкту
+    await state.update_data(goal_id=goal_id)
+    await state.set_state(TaskCreation.title)
+    
+    await callback.message.answer(
+        f"📁 Проєкт: <b>{goal_title}</b>\n\n{uk.TASKS['create_title']}",
+        parse_mode="HTML",
+        reply_markup=get_cancel_keyboard()
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "tasks:list")
+async def callback_tasks_list(callback: CallbackQuery):
+    """Повернутись до списку задач."""
+    await cmd_tasks(callback.message, user_id=callback.from_user.id)
+    await callback.answer()
+
+
 @router.callback_query(F.data.startswith("task:done:"))
 async def callback_task_done(callback: CallbackQuery):
     """Позначити задачу виконаною."""
@@ -471,12 +585,12 @@ async def callback_task_done(callback: CallbackQuery):
     success = await queries.complete_task(task_id, user_id)
     
     if success:
-        task = await queries.get_task_by_id(task_id, user_id)
+        task = await queries.get_task_by_id_standalone(task_id, user_id)
         await callback.answer(
             uk.TASKS['marked_done'].format(title=task['title'] if task else ''),
             show_alert=True
         )
-        await cmd_tasks(callback.message)
+        await cmd_tasks(callback.message, user_id=callback.from_user.id)
     else:
         await callback.answer("❌ Помилка", show_alert=True)
 
@@ -491,7 +605,7 @@ async def callback_task_undone(callback: CallbackQuery):
     
     if success:
         await callback.answer("↩️ Задачу повернуто")
-        await cmd_tasks(callback.message)
+        await cmd_tasks(callback.message, user_id=callback.from_user.id)
     else:
         await callback.answer("❌ Помилка", show_alert=True)
 
@@ -502,20 +616,26 @@ async def callback_task_view(callback: CallbackQuery):
     task_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
-    task = await queries.get_task_by_id(task_id, user_id)
+    task = await queries.get_task_by_id_standalone(task_id, user_id)
     
     if not task:
         await callback.answer(uk.TASKS['not_found'], show_alert=True)
         return
     
     priority_labels = ["🔴 Терміново", "🟠 Високий", "🟡 Середній", "🟢 Низький"]
+    priority_str_map = {'urgent': 0, 'high': 1, 'medium': 2, 'low': 3}
     status = "✅ Виконано" if task['is_completed'] else "⬜ Активна"
+    
+    p = task.get('priority', 2)
+    if isinstance(p, str):
+        p = priority_str_map.get(p, 2)
+    p_label = priority_labels[p] if isinstance(p, int) and 0 <= p <= 3 else "🟡 Середній"
     
     text = f"""
 📋 <b>{task['title']}</b>
 
 📊 Статус: {status}
-🎯 Пріоритет: {priority_labels[task.get('priority', 2)]}
+🎯 Пріоритет: {p_label}
 📅 Дедлайн: {task.get('deadline') or 'Без дедлайну'}
 ⏰ Час: {task.get('scheduled_time') or 'Без часу'}
 """
@@ -529,7 +649,7 @@ async def callback_task_view(callback: CallbackQuery):
     await callback.message.edit_text(
         text,
         parse_mode="HTML",
-        reply_markup=kb.get_task_actions(task_id, task['is_completed'])
+        reply_markup=kb.get_task_view_keyboard(task_id, task['is_completed'])
     )
     await callback.answer()
 
@@ -628,46 +748,61 @@ async def callback_task_edit_field(callback: CallbackQuery, state: FSMContext) -
 
     locale = get_locale('uk')
 
+    # Отримуємо задачу щоб показати поточне значення
+    async with aiosqlite.connect(DATABASE_PATH) as db:
+        task = await get_task_by_id(db, task_id)
+
+    if not task:
+        await callback.answer("❌ Задачу не знайдено", show_alert=True)
+        return
+
     # Зберігаємо дані в стані
     await state.update_data(edit_task_id=task_id, edit_field=field)
 
     if field == "title":
-        # Редагування назви — потрібен текстовий ввід
         await state.set_state(TaskEdit.new_title)
         await callback.message.edit_text(
-            locale.TASKS['edit_new_title'],
+            f"📝 <b>Редагування назви</b>\n\n"
+            f"Поточна: <i>{task['title']}</i>\n\n"
+            f"Введіть нову назву:",
             parse_mode="HTML"
         )
 
     elif field == "priority":
-        # Редагування пріоритету — показуємо клавіатуру
+        current = _priority_label(task.get('priority', 2))
         keyboard = get_priority_edit_keyboard(task_id)
         await callback.message.edit_text(
-            locale.TASKS['edit_select_priority'],
+            f"🎯 <b>Редагування пріоритету</b>\n\n"
+            f"Поточний: {current}\n\n"
+            f"Оберіть новий:",
             reply_markup=keyboard,
             parse_mode="HTML"
         )
 
     elif field == "deadline":
-        # Редагування дедлайну — показуємо клавіатуру
+        current = task.get('deadline') or 'Без дедлайну'
         keyboard = get_deadline_edit_keyboard(task_id)
         await callback.message.edit_text(
-            locale.TASKS['edit_select_deadline'],
+            f"📅 <b>Редагування дедлайну</b>\n\n"
+            f"Поточний: {current}\n\n"
+            f"Оберіть новий:",
             reply_markup=keyboard,
             parse_mode="HTML"
         )
 
     elif field == "time":
-        # Редагування часу — показуємо клавіатуру
+        current = task.get('scheduled_time') or 'Без часу'
         keyboard = get_time_edit_keyboard(task_id)
         await callback.message.edit_text(
-            locale.TASKS['edit_select_time'],
+            f"⏰ <b>Редагування часу</b>\n\n"
+            f"Поточний: {current}\n\n"
+            f"Оберіть новий:",
             reply_markup=keyboard,
             parse_mode="HTML"
         )
 
     elif field == "goal":
-        # Редагування проєкту — отримуємо список проєктів
+        current = task.get('goal_title') or 'Без проєкту'
         user_id = callback.from_user.id
         async with aiosqlite.connect(DATABASE_PATH) as db:
             projects = await get_goals_by_type_direct(db, user_id, 'project')
@@ -676,7 +811,9 @@ async def callback_task_edit_field(callback: CallbackQuery, state: FSMContext) -
         keyboard = get_goal_select_keyboard(task_id, projects_list)
 
         await callback.message.edit_text(
-            locale.TASKS['edit_select_goal'],
+            f"📁 <b>Редагування проєкту</b>\n\n"
+            f"Поточний: {current}\n\n"
+            f"Оберіть новий:",
             reply_markup=keyboard,
             parse_mode="HTML"
         )
@@ -693,16 +830,16 @@ async def callback_task_set_priority(callback: CallbackQuery, state: FSMContext)
     task_id = int(parts[2])
     priority = parts[3]
 
-    # Маппінг пріоритетів
+    # Маппінг пріоритетів → завжди int
     priority_map = {
-        'urgent': 'urgent',
-        'high': 'high',
-        'medium': 'medium',
-        'low': 'low',
-        'none': None
+        'urgent': 0,
+        'high': 1,
+        'medium': 2,
+        'low': 3,
+        'none': 2  # default medium
     }
 
-    new_priority = priority_map.get(priority)
+    new_priority = priority_map.get(priority, 2)
 
     # Оновлюємо в базі
     async with aiosqlite.connect(DATABASE_PATH) as db:
@@ -872,11 +1009,29 @@ async def task_edit_new_title(message: Message, state: FSMContext) -> None:
         await update_task(db, task_id, title=new_title)
         task = await get_task_by_id(db, task_id)
 
-    await message.answer(locale.TASKS['edit_saved'])
-
-    # Показуємо оновлену задачу
-    await _show_task_view_message(message, task, locale)
     await state.clear()
+
+    if task:
+        status = "✅ Виконано" if task['is_completed'] else "⬜ Активна"
+        
+        text = f"✅ <b>Зміни збережено!</b>\n\n"
+        text += f"📋 <b>{task['title']}</b>\n\n"
+        text += f"📊 Статус: {status}\n"
+        text += f"🎯 Пріоритет: {_priority_label(task.get('priority', 2))}\n"
+        text += f"📅 Дедлайн: {task.get('deadline') or 'Без дедлайну'}\n"
+        text += f"⏰ Час: {task.get('scheduled_time') or 'Без часу'}\n"
+        text += f"📁 Проєкт: {task.get('goal_title', '—')}\n"
+        
+        await message.answer(
+            text,
+            parse_mode="HTML",
+            reply_markup=kb.get_task_view_keyboard(task_id, task['is_completed'])
+        )
+    else:
+        await message.answer(locale.TASKS['edit_saved'])
+    
+    # Повертаємо головне меню
+    await message.answer("👆 Обери дію:", reply_markup=get_main_menu())
 
 @router.message(TaskEdit.new_deadline)
 async def task_edit_new_deadline(message: Message, state: FSMContext) -> None:
@@ -1028,9 +1183,13 @@ def _format_task_view(task: dict, locale) -> str:
         'high': locale.TASKS['priority_high'],
         'medium': locale.TASKS['priority_medium'],
         'low': locale.TASKS['priority_low'],
+        0: locale.TASKS['priority_urgent'],
+        1: locale.TASKS['priority_high'],
+        2: locale.TASKS['priority_medium'],
+        3: locale.TASKS['priority_low'],
         None: locale.TASKS['priority_none'],
     }
-    priority_text = priority_names.get(task.get('priority'), locale.TASKS['priority_none'])
+    priority_text = priority_names.get(task.get('priority'), locale.TASKS['priority_medium'])
     lines.append(locale.TASKS['view_priority'].format(priority=priority_text))
 
     # Дедлайн

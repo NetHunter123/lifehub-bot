@@ -6,6 +6,7 @@ Telegram бот для управління задачами, цілями та 
 - Tasks: one-time + recurring (is_fixed для фіксованого часу)
 - Goals: project, target, metric (БЕЗ task!)
 - Habits: окремо від recurring tasks (streak tracking)
+- APScheduler: ранковий/вечірній огляд, snooze
 
 Запуск:
     python -m bot.main
@@ -20,6 +21,8 @@ from aiogram.enums import ParseMode
 from bot.config import config
 from bot.database.models import init_database
 from bot.handlers import common, tasks, goals, habits, today
+from bot.handlers import settings
+from bot.services.scheduler import start_scheduler, stop_scheduler
 
 
 # Налаштування логування
@@ -55,10 +58,15 @@ async def main():
     
     # Реєстрація роутерів
     dp.include_router(common.router)
+    dp.include_router(settings.router)
     dp.include_router(tasks.router)
     dp.include_router(goals.router)
     dp.include_router(habits.router)
     dp.include_router(today.router)
+    
+    # Запуск APScheduler
+    logger.info("⏰ Запуск APScheduler...")
+    await start_scheduler(bot)
     
     # Запуск
     logger.info("🚀 Бот запускається...")
@@ -73,6 +81,7 @@ async def main():
             allowed_updates=dp.resolve_used_update_types()
         )
     finally:
+        await stop_scheduler()
         await bot.session.close()
         logger.info("👋 Бот зупинено.")
 

@@ -68,9 +68,9 @@ async def btn_today(message: Message):
 
 @router.message(F.text == "📋 Задачі")
 async def btn_tasks(message: Message):
-    """Кнопка Задачі → /tasks."""
-    from bot.handlers.tasks import cmd_tasks
-    await cmd_tasks(message)
+    """Кнопка Задачі → всі задачі."""
+    from bot.handlers.tasks import cmd_tasks_all
+    await cmd_tasks_all(message)
 
 
 @router.message(F.text == "🎯 Цілі")
@@ -82,9 +82,9 @@ async def btn_goals(message: Message):
 
 @router.message(F.text == "✅ Звички")
 async def btn_habits(message: Message):
-    """Кнопка Звички → /habits."""
-    from bot.handlers.habits import cmd_habits
-    await cmd_habits(message)
+    """Кнопка Звички → всі звички."""
+    from bot.handlers.habits import cmd_habits_all
+    await cmd_habits_all(message)
 
 
 @router.message(F.text == "📚 Книги")
@@ -94,9 +94,10 @@ async def btn_books(message: Message):
 
 
 @router.message(F.text == "⚙️ Налаштування")
-async def btn_settings(message: Message):
+async def btn_settings(message: Message, state: FSMContext):
     """Кнопка Налаштування → /settings."""
-    await message.answer("⚙️ <b>Налаштування</b>\n\n<i>В розробці...</i>", parse_mode="HTML")
+    from bot.handlers.settings import cmd_settings
+    await cmd_settings(message, state)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -130,29 +131,55 @@ async def callback_cancel(callback: CallbackQuery, state: FSMContext):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#                         МОВА
+#                     НАВІГАЦІЙНІ CALLBACKS (nav:*)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@router.callback_query(F.data == "nav:today")
+async def nav_today(callback: CallbackQuery):
+    """Перехід до Сьогодні."""
+    from bot.handlers.today import cmd_today
+    await cmd_today(callback.message, user_id=callback.from_user.id)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "nav:tasks")
+async def nav_tasks(callback: CallbackQuery):
+    """Перехід до Задач."""
+    from bot.handlers.tasks import cmd_tasks
+    await cmd_tasks(callback.message, user_id=callback.from_user.id)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "nav:goals")
+async def nav_goals(callback: CallbackQuery):
+    """Перехід до Цілей."""
+    from bot.handlers.goals import cmd_goals
+    await cmd_goals(callback.message, user_id=callback.from_user.id)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "nav:habits")
+async def nav_habits(callback: CallbackQuery):
+    """Перехід до Звичок."""
+    from bot.handlers.habits import cmd_habits
+    await cmd_habits(callback.message, user_id=callback.from_user.id)
+    await callback.answer()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                         МОВА (redirect до Settings)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 @router.message(Command("language"))
-async def cmd_language(message: Message):
-    """Вибір мови."""
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    
-    builder = InlineKeyboardBuilder()
-    builder.button(text="🇺🇦 Українська", callback_data="lang:uk")
-    builder.button(text="🇬🇧 English", callback_data="lang:en")
-    builder.adjust(2)
-    
-    await message.answer(
-        "🌐 <b>Оберіть мову / Choose language:</b>",
-        parse_mode="HTML",
-        reply_markup=builder.as_markup()
-    )
+async def cmd_language(message: Message, state: FSMContext):
+    """Вибір мови → перенаправлення в Налаштування."""
+    from bot.handlers.settings import cmd_settings
+    await cmd_settings(message, state)
 
 
 @router.callback_query(F.data.startswith("lang:"))
 async def callback_language(callback: CallbackQuery):
-    """Зміна мови."""
+    """Зміна мови (зворотна сумісність)."""
     lang = callback.data.split(":")[1]
     user_id = callback.from_user.id
     
