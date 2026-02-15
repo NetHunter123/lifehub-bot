@@ -531,6 +531,55 @@ SETTINGS = {
     'notifications_on': "Enabled",
     'notifications_off': "Disabled",
     'saved': "✅ Settings saved!",
+
+    # Keyboard labels
+    'btn_language': "🌐 Language: {label}",
+    'btn_morning': "🌅 Morning review: {time}",
+    'btn_evening': "🌙 Evening summary: {time}",
+    'btn_timezone': "🕐 Timezone: {tz}",
+    'btn_test': "🔔 Test notifications",
+    'disabled': "🔕 disabled",
+
+    # Language selection
+    'choose_language': "🌐 <b>Choose language / Оберіть мову:</b>",
+    'language_changed': "✅ Language changed: {lang}",
+
+    # Morning
+    'morning_prompt': "🌅 <b>Morning review time:</b>\n\n<i>Bot will send a summary of tasks and habits for the day.</i>",
+    'morning_custom_prompt': "🌅 Enter morning review time (HH:MM):",
+    'morning_other': "✏️ Other time",
+    'morning_off': "🔕 Disable",
+    'morning_set': "✅ Morning review: {time}",
+
+    # Evening
+    'evening_prompt': "🌙 <b>Evening summary time:</b>\n\n<i>Bot will send a summary of completed tasks and habits.</i>",
+    'evening_custom_prompt': "🌙 Enter evening summary time (HH:MM):",
+    'evening_other': "✏️ Other time",
+    'evening_off': "🔕 Disable",
+    'evening_set': "✅ Evening summary: {time}",
+
+    # Timezone
+    'timezone_prompt': "🕐 <b>Timezone:</b>\n\n<i>Affects notification times.</i>",
+    'timezone_set': "✅ Timezone: {tz}",
+
+    # Test
+    'test_sent': "✅ Test notification sent!",
+    'test_error': "❌ Error: {error}",
+
+    # Errors
+    'invalid_time': "❌ Invalid format. Enter time as HH:MM (e.g., {example}):",
+    'invalid_time_value': "❌ Invalid time. Try again:",
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                              COMMON
+# ═══════════════════════════════════════════════════════════════════════════════
+
+COMMON = {
+    'main_menu': "🏠 <b>Main menu</b>",
+    'books_stub': "📚 <b>Books</b>\n\n<i>Coming soon...</i>",
+    'no_active_action': "No active action to cancel.",
+    'language_changed': "✅ Language changed to: {lang}",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
