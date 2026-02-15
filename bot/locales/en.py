@@ -505,6 +505,12 @@ MENU = {
     'goals': "🎯 Goals",
     'habits': "✅ Habits",
     'books': "📚 Books",
+    'words': "🇩🇪 Dictionary",
+    'stats': "📊 Statistics",
     'today': "📅 Today",
     'settings': "⚙️ Settings",
+    'back': "◀️ Back",
+    'back_menu': "◀️ To menu",
+    'yes': "✅ Yes",
+    'no': "❌ No",
 }

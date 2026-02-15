@@ -15,18 +15,29 @@ LifeHub Bot v4.0
 ВИДАЛЕНО: time_blocks, time_block_skips (замінено на recurring tasks з is_fixed=1)
 """
 
+from contextlib import asynccontextmanager
+
 import aiosqlite
 from bot.config import config
 
 
-async def get_db() -> aiosqlite.Connection:
+@asynccontextmanager
+async def get_connection():
     """
     Єдина точка доступу до БД.
-    Використовуй ТІЛЬКИ цю функцію!
+    Використовуй ТІЛЬКИ як async context manager:
+
+        async with get_connection() as db:
+            cursor = await db.execute(...)
+
+    Гарантує закриття з'єднання навіть при помилках.
     """
     db = await aiosqlite.connect(config.DATABASE_PATH)
     db.row_factory = aiosqlite.Row
-    return db
+    try:
+        yield db
+    finally:
+        await db.close()
 
 
 async def init_database() -> None:

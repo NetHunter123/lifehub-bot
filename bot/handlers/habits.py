@@ -14,29 +14,16 @@ Streak правила:
 import re
 from datetime import date, datetime
 
-import aiosqlite
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 
-# Старий код (створення, перегляд, видалення)
 from bot.database import queries
 from bot.states.states import HabitCreation, HabitEdit
 from bot.keyboards import habits as kb
 from bot.keyboards.reply import get_main_menu, get_cancel_keyboard
 from bot.locales import uk, get_locale
-
-# Новий код (edit handlers) — db-варіанти та аліаси
-from bot.config import DATABASE_PATH
-from bot.database.queries import (
-    get_goal_by_id,
-    get_goals_by_type_db as get_goals_by_type_direct,
-    update_goal,
-    get_habit_stats,
-    get_habit_by_id,
-    update_habit,
-)
 from bot.keyboards.habits import (
     get_habit_edit_keyboard,
     get_frequency_edit_keyboard,
@@ -559,20 +546,8 @@ async def callback_habit_undone(callback: CallbackQuery):
     habit_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
-    # Видаляємо лог за сьогодні
-    db = await queries.get_db()
-    try:
-        today = date.today().isoformat()
-        await db.execute(
-            "DELETE FROM habit_logs WHERE goal_id = ? AND user_id = ? AND date = ?",
-            (habit_id, user_id, today)
-        )
-        await db.commit()
-    finally:
-        await db.close()
-    
-    # Перераховуємо streak (окреме з'єднання)
-    await queries._update_habit_streak(habit_id, user_id)
+    # Видаляємо лог за сьогодні і перераховуємо streak
+    await queries.unlog_habit(habit_id, user_id)
     
     await callback.answer("↩️ Скасовано")
     
@@ -729,8 +704,7 @@ async def callback_habit_edit(callback: CallbackQuery, state: FSMContext) -> Non
 
     habit_id = int(callback.data.split(":")[2])
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        habit = await get_habit_by_id(db, habit_id)
+    habit = await queries.get_goal_by_id(habit_id)
 
     if not habit:
         await callback.answer("❌ Звичку не знайдено", show_alert=True)
@@ -793,8 +767,7 @@ async def callback_habit_edit_field(callback: CallbackQuery, state: FSMContext) 
 
     elif field == "parent":
         user_id = callback.from_user.id
-        async with aiosqlite.connect(DATABASE_PATH) as db:
-            projects = await get_goals_by_type_direct(db, user_id, 'project')
+        projects = await queries.get_goals_by_type(user_id, 'project')
 
         projects_list = [{'id': p['id'], 'title': p['title']} for p in projects]
         keyboard = get_parent_select_keyboard(habit_id, projects_list)
@@ -822,11 +795,10 @@ async def callback_habit_set_frequency(callback: CallbackQuery, state: FSMContex
 
     if frequency == "custom":
         # Показуємо вибір днів
-        async with aiosqlite.connect(DATABASE_PATH) as db:
-            habit = await get_habit_by_id(db, habit_id)
+        habit = await queries.get_goal_by_id(habit_id)
 
         # Парсимо поточні дні
-        schedule_days = habit.get('schedule_days', '')
+        schedule_days = habit.get('schedule_days', '') if habit else ''
         current_days = [int(d) for d in schedule_days.split(',') if d.strip().isdigit()]
 
         await state.update_data(edit_habit_id=habit_id, selected_days=current_days)
@@ -854,9 +826,8 @@ async def callback_habit_set_frequency(callback: CallbackQuery, state: FSMContex
         new_freq = "daily"
         schedule_days = None
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, frequency=new_freq, schedule_days=schedule_days)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, frequency=new_freq, schedule_days=schedule_days)
+    habit = await queries.get_goal_by_id(habit_id)
 
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
     await _show_habit_view(callback.message, habit, locale)
@@ -914,9 +885,8 @@ async def callback_habit_save_days(callback: CallbackQuery, state: FSMContext) -
         new_freq = "daily"
         schedule_days = None
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, frequency=new_freq, schedule_days=schedule_days)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, frequency=new_freq, schedule_days=schedule_days)
+    habit = await queries.get_goal_by_id(habit_id)
 
     locale = get_locale('uk')
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
@@ -950,9 +920,8 @@ async def callback_habit_set_time(callback: CallbackQuery, state: FSMContext) ->
 
     new_time = None if time_value == "none" else time_value
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, reminder_time=new_time)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, reminder_time=new_time)
+    habit = await queries.get_goal_by_id(habit_id)
 
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
     await _show_habit_view(callback.message, habit, locale)
@@ -980,9 +949,8 @@ async def callback_habit_set_duration(callback: CallbackQuery, state: FSMContext
 
     new_duration = None if duration_value == "none" else int(duration_value)
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, duration_minutes=new_duration)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, duration_minutes=new_duration)
+    habit = await queries.get_goal_by_id(habit_id)
 
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
     await _show_habit_view(callback.message, habit, locale)
@@ -1001,9 +969,8 @@ async def callback_habit_set_parent(callback: CallbackQuery, state: FSMContext) 
 
     new_parent_id = None if parent_value == "none" else int(parent_value)
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, parent_id=new_parent_id)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, parent_id=new_parent_id)
+    habit = await queries.get_goal_by_id(habit_id)
 
     locale = get_locale('uk')
     await callback.answer(locale.HABITS['edit_saved'], show_alert=False)
@@ -1033,9 +1000,8 @@ async def habit_edit_new_title(message: Message, state: FSMContext) -> None:
         await message.answer(locale.ERRORS['empty_title'])
         return
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, title=new_title)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, title=new_title)
+    habit = await queries.get_goal_by_id(habit_id)
 
     await message.answer(locale.HABITS['edit_saved'])
     await _show_habit_view_message(message, habit, locale)
@@ -1070,9 +1036,8 @@ async def habit_edit_new_time(message: Message, state: FSMContext) -> None:
 
     new_time = f"{hour:02d}:{minute:02d}"
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, reminder_time=new_time)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, reminder_time=new_time)
+    habit = await queries.get_goal_by_id(habit_id)
 
     await message.answer(locale.HABITS['edit_saved'])
     await _show_habit_view_message(message, habit, locale)
@@ -1104,9 +1069,8 @@ async def habit_edit_new_duration(message: Message, state: FSMContext) -> None:
             await message.answer(locale.ERRORS['invalid_number'])
             return
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_habit(db, habit_id, duration_minutes=new_duration)
-        habit = await get_habit_by_id(db, habit_id)
+    await queries.update_goal(habit_id, duration_minutes=new_duration)
+    habit = await queries.get_goal_by_id(habit_id)
 
     await message.answer(locale.HABITS['edit_saved'])
     await _show_habit_view_message(message, habit, locale)
@@ -1121,10 +1085,7 @@ async def _show_habit_view(message, habit: dict, locale) -> None:
     """Показати перегляд звички (edit_text версія)."""
     text = _format_habit_view(habit, locale)
 
-    # Отримуємо повний статус (done/skipped/None)
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        from bot.database.queries import get_habit_today_status
-        today_status = await get_habit_today_status(db, habit['id'])
+    today_status = await queries.get_habit_today_status(habit['id'])
 
     keyboard = kb.get_habit_actions(habit['id'], today_status=today_status)
     await message.edit_text(text, reply_markup=keyboard, parse_mode="HTML")
@@ -1134,9 +1095,7 @@ async def _show_habit_view_message(message: Message, habit: dict, locale) -> Non
     """Показати перегляд звички (нове повідомлення)."""
     text = _format_habit_view(habit, locale)
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        from bot.database.queries import get_habit_today_status
-        today_status = await get_habit_today_status(db, habit['id'])
+    today_status = await queries.get_habit_today_status(habit['id'])
 
     keyboard = kb.get_habit_actions(habit['id'], today_status=today_status)
     await message.answer(text, reply_markup=keyboard, parse_mode="HTML")

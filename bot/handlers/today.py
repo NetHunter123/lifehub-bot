@@ -308,7 +308,7 @@ async def callback_recurring_done(callback: CallbackQuery):
     success = await queries.complete_occurrence(task_id, user_id)
     
     if success:
-        task = await queries.get_task_by_id_standalone(task_id, user_id)
+        task = await queries.get_task_by_id(task_id, user_id)
         occ = await queries.get_or_create_occurrence(task_id, user_id)
         
         await callback.answer(
@@ -333,7 +333,7 @@ async def callback_recurring_skip(callback: CallbackQuery):
     success = await queries.skip_occurrence(task_id, user_id)
     
     if success:
-        task = await queries.get_task_by_id_standalone(task_id, user_id)
+        task = await queries.get_task_by_id(task_id, user_id)
         await callback.answer(
             uk.RECURRING['marked_skip'].format(title=task['title'] if task else ''),
             show_alert=True
@@ -349,17 +349,8 @@ async def callback_recurring_undone(callback: CallbackQuery):
     task_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
-    db = await queries.get_db()
-    try:
-        today = date.today().isoformat()
-        await db.execute(
-            "UPDATE task_occurrences SET status = 'pending', completed_at = NULL WHERE task_id = ? AND date = ?",
-            (task_id, today)
-        )
-        await db.commit()
-    finally:
-        await db.close()
-    
+    await queries.uncomplete_occurrence(task_id, user_id)
+
     await callback.answer("↩️ Скасовано")
     await cmd_today(callback.message, user_id=callback.from_user.id)
 
@@ -385,7 +376,7 @@ async def callback_recurring_stats(callback: CallbackQuery):
     task_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
-    task = await queries.get_task_by_id_standalone(task_id, user_id)
+    task = await queries.get_task_by_id(task_id, user_id)
     stats = await queries.get_task_occurrence_stats(task_id)
     
     if not task:
