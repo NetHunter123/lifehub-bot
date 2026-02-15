@@ -58,6 +58,7 @@ LANGUAGE_CHANGED = "✅ Мову змінено на українську!"
 
 TODAY = {
     'title': "📅 <b>Сьогодні — {weekday}, {date}</b>",
+    'header': "📅 <b>СЬОГОДНІ</b> — {weekday}, {date}",
     'weekdays': ['Понеділок', 'Вівторок', 'Середа', 'Четвер', "П'ятниця", 'Субота', 'Неділя'],
     'weekdays_short': ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'],
     'empty': "📭 На сьогодні нічого не заплановано.\n\nДодай задачу або звичку!",
@@ -65,6 +66,61 @@ TODAY = {
     'section_tasks': "📋 <b>Задачі</b>",
     'section_habits': "✅ <b>Звички</b>",
     'section_schedule': "🕐 <b>Розклад</b>",
+    'goals_header': "🎯 <b>Цілі:</b>",
+    'no_time': "── без часу ──",
+
+    # Grouped view headers
+    'group_fixed': "🏫 <b>ФІКСОВАНИЙ ЧАС:</b>",
+    'group_tasks': "📋 <b>ЗАДАЧІ:</b>",
+    'group_recurring': "🔄 <b>ПОВТОРЮВАНІ:</b>",
+    'group_habits': "✅ <b>ЗВИЧКИ:</b>",
+
+    # Callback answers
+    'refreshed': "🔄 Оновлено",
+    'error': "❌ Помилка",
+    'not_found': "❌ Не знайдено",
+    'undone': "↩️ Скасовано",
+    'returned': "↩️ Повернуто",
+    'start_day': "💪 Гарного дня! Починай з найважливішого!",
+    'snooze': "⏰ Нагадаю через {minutes} хвилин!",
+    'snooze_no_scheduler': "⏰ Нагадаю через {minutes} хвилин...\n<i>(scheduler не підключений)</i>",
+    'snooze_error': "⏰ Помилка: {error}",
+    'in_development': "📝 В розробці...",
+    'plan_tomorrow': "📅 В розробці...",
+    'and_more': "  ... та ще {count}",
+    'good_day': "💪 Гарного продуктивного дня!",
+
+    # Stats
+    'stats_title': "🔄 <b>{title}</b>",
+    'stats_header': "📊 <b>Статистика:</b>",
+    'stats_total': "• Всього: {total} разів",
+    'stats_done': "• Виконано: {done}",
+    'stats_skipped': "• Пропущено: {skipped}",
+    'stats_rate': "• Успішність: {rate}%",
+
+    # Morning review
+    'morning_greeting': "🌅 <b>Доброго ранку!</b> Ось твій {weekday}:\n\n",
+    'morning_tasks': "📋 <b>Задачі ({count}):</b>",
+    'morning_recurring': "🔄 <b>Recurring ({count}):</b>",
+    'morning_habits': "✅ <b>Звички ({count}):</b>",
+
+    # Evening summary
+    'evening_header': "🌙 <b>Підсумок дня:</b>\n\n",
+    'evening_tasks': "📋 <b>Задачі:</b> {done}/{total}",
+    'evening_habits': "✅ <b>Звички:</b> {done}/{total}",
+    'evening_streak': " — 🔥{streak} днів!",
+    'evening_streak_lost': " — серія втрачена 😢",
+
+    # Reminders
+    'reminder_title': "🔔 <b>Нагадування</b>",
+    'reminder_habit_prompt': "<i>Час виконати звичку!</i>",
+    'reminder_task_prompt': "<i>Час виконати задачу!</i>",
+    'reminder_duration': "⏱ Тривалість: {duration} хв",
+    'reminder_done': "✅ Виконано",
+    'reminder_skip': "⏭ Пропустити",
+    'reminder_snooze_15': "⏰ +15 хв",
+    'reminder_snooze_30': "⏰ +30 хв",
+    'reminder_details': "👁 Деталі",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════

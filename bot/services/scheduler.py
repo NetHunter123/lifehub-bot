@@ -203,77 +203,112 @@ async def _send_habit_reminder(user_id: int, bot, habit: dict) -> None:
     """Надіслати нагадування про звичку."""
     try:
         from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-        
+        from bot.locales import get_locale
+
+        lang = await queries.get_user_language(user_id)
+        locale = get_locale(lang)
+
         streak = habit.get('current_streak', 0)
         streak_text = f" 🔥{streak}" if streak > 0 else ""
         duration = habit.get('duration_minutes')
-        duration_text = f"\n⏱ Тривалість: {duration} хв" if duration else ""
-        
-        text = (
-            f"🔔 <b>Нагадування</b>\n\n"
-            f"✅ <b>{habit['title']}</b>{streak_text}{duration_text}\n\n"
-            f"<i>Час виконати звичку!</i>"
+        duration_text = (
+            f"\n{locale.TODAY['reminder_duration'].format(duration=duration)}"
+            if duration else ""
         )
-        
+
+        text = (
+            f"{locale.TODAY['reminder_title']}\n\n"
+            f"✅ <b>{habit['title']}</b>{streak_text}{duration_text}\n\n"
+            f"{locale.TODAY['reminder_habit_prompt']}"
+        )
+
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [
-                InlineKeyboardButton(text="✅ Виконано", callback_data=f"habit:done:{habit['id']}"),
-                InlineKeyboardButton(text="⏭ Пропустити", callback_data=f"habit:skip:{habit['id']}")
+                InlineKeyboardButton(
+                    text=locale.TODAY['reminder_done'],
+                    callback_data=f"habit:done:{habit['id']}"
+                ),
+                InlineKeyboardButton(
+                    text=locale.TODAY['reminder_skip'],
+                    callback_data=f"habit:skip:{habit['id']}"
+                )
             ],
             [
-                InlineKeyboardButton(text="⏰ +15 хв", callback_data=f"reminder:snooze:{habit['id']}:15"),
-                InlineKeyboardButton(text="⏰ +30 хв", callback_data=f"reminder:snooze:{habit['id']}:30")
+                InlineKeyboardButton(
+                    text=locale.TODAY['reminder_snooze_15'],
+                    callback_data=f"reminder:snooze:{habit['id']}:15"
+                ),
+                InlineKeyboardButton(
+                    text=locale.TODAY['reminder_snooze_30'],
+                    callback_data=f"reminder:snooze:{habit['id']}:30"
+                )
             ]
         ])
-        
+
         await bot.send_message(user_id, text, parse_mode="HTML", reply_markup=keyboard)
-        logger.info(f"🔔 Нагадування: звичка «{habit['title']}» (user={user_id})")
-        
+        logger.info(f"🔔 Reminder: habit «{habit['title']}» (user={user_id})")
+
     except Exception as e:
-        logger.error(f"❌ Помилка нагадування звички: {e}")
+        logger.error(f"❌ Habit reminder error: {e}")
 
 
 async def _send_task_reminder(user_id: int, bot, task: dict) -> None:
     """Надіслати нагадування про задачу (one-time або recurring)."""
     try:
         from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-        
+        from bot.locales import get_locale
+
+        lang = await queries.get_user_language(user_id)
+        locale = get_locale(lang)
+
         priority_icons = {
             0: "🔴", 1: "🟠", 2: "🟡", 3: "🟢",
             'urgent': "🔴", 'high': "🟠", 'medium': "🟡", 'low': "🟢"
         }
         p_icon = priority_icons.get(task.get('priority', 2), '🟡')
-        
+
         is_recurring = task.get('is_recurring', 0)
         recurring_label = " 🔄" if is_recurring else ""
-        
+
         text = (
-            f"🔔 <b>Нагадування</b>\n\n"
+            f"{locale.TODAY['reminder_title']}\n\n"
             f"{p_icon} <b>{task['title']}</b>{recurring_label}\n\n"
-            f"<i>Час виконати задачу!</i>"
+            f"{locale.TODAY['reminder_task_prompt']}"
         )
-        
+
         task_id = task['id']
         if is_recurring:
             keyboard = InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(text="✅ Виконано", callback_data=f"recurring:done:{task_id}"),
-                    InlineKeyboardButton(text="⏭ Пропустити", callback_data=f"recurring:skip:{task_id}")
+                    InlineKeyboardButton(
+                        text=locale.TODAY['reminder_done'],
+                        callback_data=f"recurring:done:{task_id}"
+                    ),
+                    InlineKeyboardButton(
+                        text=locale.TODAY['reminder_skip'],
+                        callback_data=f"recurring:skip:{task_id}"
+                    )
                 ]
             ])
         else:
             keyboard = InlineKeyboardMarkup(inline_keyboard=[
                 [
-                    InlineKeyboardButton(text="✅ Виконано", callback_data=f"task:done:{task_id}"),
-                    InlineKeyboardButton(text="👁 Деталі", callback_data=f"task:view:{task_id}")
+                    InlineKeyboardButton(
+                        text=locale.TODAY['reminder_done'],
+                        callback_data=f"task:done:{task_id}"
+                    ),
+                    InlineKeyboardButton(
+                        text=locale.TODAY['reminder_details'],
+                        callback_data=f"task:view:{task_id}"
+                    )
                 ]
             ])
-        
+
         await bot.send_message(user_id, text, parse_mode="HTML", reply_markup=keyboard)
-        logger.info(f"🔔 Нагадування: задача «{task['title']}»{'🔄' if is_recurring else ''} (user={user_id})")
-        
+        logger.info(f"🔔 Reminder: task «{task['title']}»{'🔄' if is_recurring else ''} (user={user_id})")
+
     except Exception as e:
-        logger.error(f"❌ Помилка нагадування задачі: {e}")
+        logger.error(f"❌ Task reminder error: {e}")
 
 
 # ╔════════════════════════════════════════════════════════════════════════════╗
