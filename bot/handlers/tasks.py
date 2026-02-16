@@ -6,27 +6,16 @@ LifeHub Bot v4.0
 import re
 from datetime import date, datetime, timedelta
 
-import aiosqlite
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 
-# Старий код (створення, перегляд, видалення)
 from bot.database import queries
 from bot.states.states import TaskCreation, TaskEdit
 from bot.keyboards import tasks as kb
 from bot.keyboards.reply import get_main_menu, get_cancel_keyboard
 from bot.locales import uk, get_locale
-
-# Новий код (edit handlers)
-from bot.config import DATABASE_PATH
-from bot.database.queries import (
-    get_task_by_id,
-    update_task,
-    get_goals_by_type,
-    get_goals_by_type_db as get_goals_by_type_direct,
-)
 from bot.keyboards.tasks import (
     get_task_edit_keyboard,
     get_priority_edit_keyboard,
@@ -585,7 +574,7 @@ async def callback_task_done(callback: CallbackQuery):
     success = await queries.complete_task(task_id, user_id)
     
     if success:
-        task = await queries.get_task_by_id_standalone(task_id, user_id)
+        task = await queries.get_task_by_id(task_id, user_id)
         await callback.answer(
             uk.TASKS['marked_done'].format(title=task['title'] if task else ''),
             show_alert=True
@@ -616,8 +605,8 @@ async def callback_task_view(callback: CallbackQuery):
     task_id = int(callback.data.split(":")[-1])
     user_id = callback.from_user.id
     
-    task = await queries.get_task_by_id_standalone(task_id, user_id)
-    
+    task = await queries.get_task_by_id(task_id, user_id)
+
     if not task:
         await callback.answer(uk.TASKS['not_found'], show_alert=True)
         return
@@ -715,8 +704,7 @@ async def callback_task_edit(callback: CallbackQuery, state: FSMContext) -> None
     task_id = int(callback.data.split(":")[2])
 
     # Отримуємо задачу
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        task = await get_task_by_id(db, task_id)
+    task = await queries.get_task_by_id(task_id)
 
     if not task:
         await callback.answer("❌ Задачу не знайдено", show_alert=True)
@@ -749,8 +737,7 @@ async def callback_task_edit_field(callback: CallbackQuery, state: FSMContext) -
     locale = get_locale('uk')
 
     # Отримуємо задачу щоб показати поточне значення
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        task = await get_task_by_id(db, task_id)
+    task = await queries.get_task_by_id(task_id)
 
     if not task:
         await callback.answer("❌ Задачу не знайдено", show_alert=True)
@@ -804,8 +791,7 @@ async def callback_task_edit_field(callback: CallbackQuery, state: FSMContext) -
     elif field == "goal":
         current = task.get('goal_title') or 'Без проєкту'
         user_id = callback.from_user.id
-        async with aiosqlite.connect(DATABASE_PATH) as db:
-            projects = await get_goals_by_type_direct(db, user_id, 'project')
+        projects = await queries.get_goals_by_type(user_id, 'project')
 
         projects_list = [{'id': p['id'], 'title': p['title']} for p in projects]
         keyboard = get_goal_select_keyboard(task_id, projects_list)
@@ -842,9 +828,8 @@ async def callback_task_set_priority(callback: CallbackQuery, state: FSMContext)
     new_priority = priority_map.get(priority, 2)
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_task(db, task_id, priority=new_priority)
-        task = await get_task_by_id(db, task_id)
+    await queries.update_task(task_id, priority=new_priority)
+    task = await queries.get_task_by_id(task_id)
 
     locale = get_locale('uk')
     await callback.answer(locale.TASKS['edit_saved'], show_alert=False)
@@ -899,10 +884,9 @@ async def callback_task_set_deadline(callback: CallbackQuery, state: FSMContext)
         new_deadline = None
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        deadline_str = new_deadline.isoformat() if new_deadline else None
-        await update_task(db, task_id, deadline=deadline_str)
-        task = await get_task_by_id(db, task_id)
+    deadline_str = new_deadline.isoformat() if new_deadline else None
+    await queries.update_task(task_id, deadline=deadline_str)
+    task = await queries.get_task_by_id(task_id)
 
     await callback.answer(locale.TASKS['edit_saved'], show_alert=False)
 
@@ -945,9 +929,8 @@ async def callback_task_set_time(callback: CallbackQuery, state: FSMContext) -> 
         new_time = time_value
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_task(db, task_id, scheduled_time=new_time)
-        task = await get_task_by_id(db, task_id)
+    await queries.update_task(task_id, scheduled_time=new_time)
+    task = await queries.get_task_by_id(task_id)
 
     await callback.answer(locale.TASKS['edit_saved'], show_alert=False)
 
@@ -968,9 +951,8 @@ async def callback_task_set_goal(callback: CallbackQuery, state: FSMContext) -> 
     new_goal_id = None if goal_value == "none" else int(goal_value)
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_task(db, task_id, goal_id=new_goal_id)
-        task = await get_task_by_id(db, task_id)
+    await queries.update_task(task_id, goal_id=new_goal_id)
+    task = await queries.get_task_by_id(task_id)
 
     locale = get_locale('uk')
     await callback.answer(locale.TASKS['edit_saved'], show_alert=False)
@@ -1005,9 +987,8 @@ async def task_edit_new_title(message: Message, state: FSMContext) -> None:
         return
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_task(db, task_id, title=new_title)
-        task = await get_task_by_id(db, task_id)
+    await queries.update_task(task_id, title=new_title)
+    task = await queries.get_task_by_id(task_id)
 
     await state.clear()
 
@@ -1073,9 +1054,8 @@ async def task_edit_new_deadline(message: Message, state: FSMContext) -> None:
         return
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_task(db, task_id, deadline=new_date.isoformat())
-        task = await get_task_by_id(db, task_id)
+    await queries.update_task(task_id, deadline=new_date.isoformat())
+    task = await queries.get_task_by_id(task_id)
 
     await message.answer(locale.TASKS['edit_saved'])
 
@@ -1117,9 +1097,8 @@ async def task_edit_new_time(message: Message, state: FSMContext) -> None:
     new_time = f"{hour:02d}:{minute:02d}"
 
     # Оновлюємо в базі
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await update_task(db, task_id, scheduled_time=new_time)
-        task = await get_task_by_id(db, task_id)
+    await queries.update_task(task_id, scheduled_time=new_time)
+    task = await queries.get_task_by_id(task_id)
 
     await message.answer(locale.TASKS['edit_saved'])
 
@@ -1198,7 +1177,7 @@ def _format_task_view(task: dict, locale) -> str:
         # Форматуємо дату
         try:
             deadline_date = datetime.fromisoformat(deadline).strftime("%d.%m.%Y")
-        except:
+        except (ValueError, TypeError):
             deadline_date = deadline
         lines.append(locale.TASKS['view_deadline'].format(deadline=deadline_date))
     else:

@@ -35,11 +35,11 @@ def get_confirm_keyboard(lang: str, action_data: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
-            text=t("btn_yes", lang),
+            text=t("MENU.yes", lang),
             callback_data=f"confirm:{action_data}"
         ),
         InlineKeyboardButton(
-            text=t("btn_no", lang),
+            text=t("MENU.no", lang),
             callback_data="cancel"
         )
     )
@@ -51,7 +51,7 @@ def get_back_keyboard(lang: str, callback_data: str = "menu:main") -> InlineKeyb
     builder = InlineKeyboardBuilder()
     builder.add(
         InlineKeyboardButton(
-            text=t("btn_back", lang),
+            text=t("MENU.back", lang),
             callback_data=callback_data
         )
     )

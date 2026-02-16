@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git log:*)",
+      "Bash(find:*)",
+      "Bash(git commit -m \"$\\(cat <<''EOF''\nUnify DB layer, fix critical bugs, activate English locale\n\n- Rewrite models.py: replace get_db\\(\\) with get_connection\\(\\) async context manager\n  that guarantees connection cleanup on errors\n- Rewrite queries.py: all functions use get_connection\\(\\) internally, removing\n  the need for callers to manage DB connections; eliminate all _db/_standalone\n  duplicate functions; add unlog_habit\\(\\) and uncomplete_occurrence\\(\\) helpers\n- Update all handlers \\(tasks, goals, habits, today\\) to use new queries API:\n  remove direct aiosqlite imports and raw SQL from handler layer\n- Fix is_completed bug in goals views: use status == ''completed'' instead of\n  non-existent is_completed field\n- Fix tags storage: pass list to update_goal instead of comma-separated string\n- Fix bare except clauses with proper \\(ValueError, TypeError\\) handling\n- Activate English locale in locales/__init__.py\n- Fix locale key mismatches: keyboards now use t\\(\"MENU.key\"\\) pattern\n- Add missing MENU keys \\(words, stats, back, back_menu, yes, no\\) to uk.py/en.py\n\nCo-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>\nEOF\n\\)\")",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git push:*)",
+      "Bash(gh pr create:*)",
+      "Bash(python:*)"
+    ]
+  }
+}

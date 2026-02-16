@@ -54,6 +54,7 @@ LANGUAGE_CHANGED = "✅ Language changed to English!"
 
 TODAY = {
     'title': "📅 <b>Today — {weekday}, {date}</b>",
+    'header': "📅 <b>TODAY</b> — {weekday}, {date}",
     'weekdays': ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
     'weekdays_short': ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
     'empty': "📭 Nothing planned for today.\n\nAdd a task or habit!",
@@ -61,6 +62,61 @@ TODAY = {
     'section_tasks': "📋 <b>Tasks</b>",
     'section_habits': "✅ <b>Habits</b>",
     'section_schedule': "🕐 <b>Schedule</b>",
+    'goals_header': "🎯 <b>Goals:</b>",
+    'no_time': "── no time ──",
+
+    # Grouped view headers
+    'group_fixed': "🏫 <b>FIXED TIME:</b>",
+    'group_tasks': "📋 <b>TASKS:</b>",
+    'group_recurring': "🔄 <b>RECURRING:</b>",
+    'group_habits': "✅ <b>HABITS:</b>",
+
+    # Callback answers
+    'refreshed': "🔄 Refreshed",
+    'error': "❌ Error",
+    'not_found': "❌ Not found",
+    'undone': "↩️ Undone",
+    'returned': "↩️ Returned",
+    'start_day': "💪 Have a great day! Start with the most important!",
+    'snooze': "⏰ I'll remind you in {minutes} minutes!",
+    'snooze_no_scheduler': "⏰ I'll remind you in {minutes} minutes...\n<i>(scheduler not connected)</i>",
+    'snooze_error': "⏰ Error: {error}",
+    'in_development': "📝 Coming soon...",
+    'plan_tomorrow': "📅 Coming soon...",
+    'and_more': "  ... and {count} more",
+    'good_day': "💪 Have a productive day!",
+
+    # Stats
+    'stats_title': "🔄 <b>{title}</b>",
+    'stats_header': "📊 <b>Statistics:</b>",
+    'stats_total': "• Total: {total} times",
+    'stats_done': "• Completed: {done}",
+    'stats_skipped': "• Skipped: {skipped}",
+    'stats_rate': "• Success rate: {rate}%",
+
+    # Morning review
+    'morning_greeting': "🌅 <b>Good morning!</b> Here's your {weekday}:\n\n",
+    'morning_tasks': "📋 <b>Tasks ({count}):</b>",
+    'morning_recurring': "🔄 <b>Recurring ({count}):</b>",
+    'morning_habits': "✅ <b>Habits ({count}):</b>",
+
+    # Evening summary
+    'evening_header': "🌙 <b>Day summary:</b>\n\n",
+    'evening_tasks': "📋 <b>Tasks:</b> {done}/{total}",
+    'evening_habits': "✅ <b>Habits:</b> {done}/{total}",
+    'evening_streak': " — 🔥{streak} days!",
+    'evening_streak_lost': " — streak lost 😢",
+
+    # Reminders
+    'reminder_title': "🔔 <b>Reminder</b>",
+    'reminder_habit_prompt': "<i>Time to do your habit!</i>",
+    'reminder_task_prompt': "<i>Time to do your task!</i>",
+    'reminder_duration': "⏱ Duration: {duration} min",
+    'reminder_done': "✅ Done",
+    'reminder_skip': "⏭ Skip",
+    'reminder_snooze_15': "⏰ +15 min",
+    'reminder_snooze_30': "⏰ +30 min",
+    'reminder_details': "👁 Details",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -371,6 +427,9 @@ BUTTONS = {
     'no': "❌ No",
     'clear': "🧹 Clear",
     'none': "⏭ None",
+    'reply_yes': "Yes",
+    'reply_no': "No",
+    'input_placeholder': "Choose action...",
     
     # Navigation
     'nav_today': "📅 Today",
@@ -475,6 +534,55 @@ SETTINGS = {
     'notifications_on': "Enabled",
     'notifications_off': "Disabled",
     'saved': "✅ Settings saved!",
+
+    # Keyboard labels
+    'btn_language': "🌐 Language: {label}",
+    'btn_morning': "🌅 Morning review: {time}",
+    'btn_evening': "🌙 Evening summary: {time}",
+    'btn_timezone': "🕐 Timezone: {tz}",
+    'btn_test': "🔔 Test notifications",
+    'disabled': "🔕 disabled",
+
+    # Language selection
+    'choose_language': "🌐 <b>Choose language / Оберіть мову:</b>",
+    'language_changed': "✅ Language changed: {lang}",
+
+    # Morning
+    'morning_prompt': "🌅 <b>Morning review time:</b>\n\n<i>Bot will send a summary of tasks and habits for the day.</i>",
+    'morning_custom_prompt': "🌅 Enter morning review time (HH:MM):",
+    'morning_other': "✏️ Other time",
+    'morning_off': "🔕 Disable",
+    'morning_set': "✅ Morning review: {time}",
+
+    # Evening
+    'evening_prompt': "🌙 <b>Evening summary time:</b>\n\n<i>Bot will send a summary of completed tasks and habits.</i>",
+    'evening_custom_prompt': "🌙 Enter evening summary time (HH:MM):",
+    'evening_other': "✏️ Other time",
+    'evening_off': "🔕 Disable",
+    'evening_set': "✅ Evening summary: {time}",
+
+    # Timezone
+    'timezone_prompt': "🕐 <b>Timezone:</b>\n\n<i>Affects notification times.</i>",
+    'timezone_set': "✅ Timezone: {tz}",
+
+    # Test
+    'test_sent': "✅ Test notification sent!",
+    'test_error': "❌ Error: {error}",
+
+    # Errors
+    'invalid_time': "❌ Invalid format. Enter time as HH:MM (e.g., {example}):",
+    'invalid_time_value': "❌ Invalid time. Try again:",
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                              COMMON
+# ═══════════════════════════════════════════════════════════════════════════════
+
+COMMON = {
+    'main_menu': "🏠 <b>Main menu</b>",
+    'books_stub': "📚 <b>Books</b>\n\n<i>Coming soon...</i>",
+    'no_active_action': "No active action to cancel.",
+    'language_changed': "✅ Language changed to: {lang}",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -505,6 +613,12 @@ MENU = {
     'goals': "🎯 Goals",
     'habits': "✅ Habits",
     'books': "📚 Books",
+    'words': "🇩🇪 Dictionary",
+    'stats': "📊 Statistics",
     'today': "📅 Today",
     'settings': "⚙️ Settings",
+    'back': "◀️ Back",
+    'back_menu': "◀️ To menu",
+    'yes': "✅ Yes",
+    'no': "❌ No",
 }

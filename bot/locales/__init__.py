@@ -3,14 +3,12 @@
 LifeHub Bot v4.0
 """
 
-from bot.locales import uk
+from bot.locales import uk, en
 
 # Словник доступних мов
 LANGUAGES = {
     'uk': uk,
-    # 'en': en,  # Заглушка
-    # 'de': de,  # Заглушка
-    # 'ru': ru,  # Заглушка
+    'en': en,
 }
 
 DEFAULT_LANGUAGE = 'uk'

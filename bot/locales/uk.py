@@ -58,6 +58,7 @@ LANGUAGE_CHANGED = "✅ Мову змінено на українську!"
 
 TODAY = {
     'title': "📅 <b>Сьогодні — {weekday}, {date}</b>",
+    'header': "📅 <b>СЬОГОДНІ</b> — {weekday}, {date}",
     'weekdays': ['Понеділок', 'Вівторок', 'Середа', 'Четвер', "П'ятниця", 'Субота', 'Неділя'],
     'weekdays_short': ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'],
     'empty': "📭 На сьогодні нічого не заплановано.\n\nДодай задачу або звичку!",
@@ -65,6 +66,61 @@ TODAY = {
     'section_tasks': "📋 <b>Задачі</b>",
     'section_habits': "✅ <b>Звички</b>",
     'section_schedule': "🕐 <b>Розклад</b>",
+    'goals_header': "🎯 <b>Цілі:</b>",
+    'no_time': "── без часу ──",
+
+    # Grouped view headers
+    'group_fixed': "🏫 <b>ФІКСОВАНИЙ ЧАС:</b>",
+    'group_tasks': "📋 <b>ЗАДАЧІ:</b>",
+    'group_recurring': "🔄 <b>ПОВТОРЮВАНІ:</b>",
+    'group_habits': "✅ <b>ЗВИЧКИ:</b>",
+
+    # Callback answers
+    'refreshed': "🔄 Оновлено",
+    'error': "❌ Помилка",
+    'not_found': "❌ Не знайдено",
+    'undone': "↩️ Скасовано",
+    'returned': "↩️ Повернуто",
+    'start_day': "💪 Гарного дня! Починай з найважливішого!",
+    'snooze': "⏰ Нагадаю через {minutes} хвилин!",
+    'snooze_no_scheduler': "⏰ Нагадаю через {minutes} хвилин...\n<i>(scheduler не підключений)</i>",
+    'snooze_error': "⏰ Помилка: {error}",
+    'in_development': "📝 В розробці...",
+    'plan_tomorrow': "📅 В розробці...",
+    'and_more': "  ... та ще {count}",
+    'good_day': "💪 Гарного продуктивного дня!",
+
+    # Stats
+    'stats_title': "🔄 <b>{title}</b>",
+    'stats_header': "📊 <b>Статистика:</b>",
+    'stats_total': "• Всього: {total} разів",
+    'stats_done': "• Виконано: {done}",
+    'stats_skipped': "• Пропущено: {skipped}",
+    'stats_rate': "• Успішність: {rate}%",
+
+    # Morning review
+    'morning_greeting': "🌅 <b>Доброго ранку!</b> Ось твій {weekday}:\n\n",
+    'morning_tasks': "📋 <b>Задачі ({count}):</b>",
+    'morning_recurring': "🔄 <b>Recurring ({count}):</b>",
+    'morning_habits': "✅ <b>Звички ({count}):</b>",
+
+    # Evening summary
+    'evening_header': "🌙 <b>Підсумок дня:</b>\n\n",
+    'evening_tasks': "📋 <b>Задачі:</b> {done}/{total}",
+    'evening_habits': "✅ <b>Звички:</b> {done}/{total}",
+    'evening_streak': " — 🔥{streak} днів!",
+    'evening_streak_lost': " — серія втрачена 😢",
+
+    # Reminders
+    'reminder_title': "🔔 <b>Нагадування</b>",
+    'reminder_habit_prompt': "<i>Час виконати звичку!</i>",
+    'reminder_task_prompt': "<i>Час виконати задачу!</i>",
+    'reminder_duration': "⏱ Тривалість: {duration} хв",
+    'reminder_done': "✅ Виконано",
+    'reminder_skip': "⏭ Пропустити",
+    'reminder_snooze_15': "⏰ +15 хв",
+    'reminder_snooze_30': "⏰ +30 хв",
+    'reminder_details': "👁 Деталі",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -375,6 +431,9 @@ BUTTONS = {
     'no': "❌ Ні",
     'clear': "🧹 Очистити",
     'none': "⏭ Немає",
+    'reply_yes': "Так",
+    'reply_no': "Ні",
+    'input_placeholder': "Обери дію...",
     
     # Навігація
     'nav_today': "📅 Сьогодні",
@@ -479,6 +538,55 @@ SETTINGS = {
     'notifications_on': "Увімкнені",
     'notifications_off': "Вимкнені",
     'saved': "✅ Налаштування збережено!",
+
+    # Keyboard labels
+    'btn_language': "🌐 Мова: {label}",
+    'btn_morning': "🌅 Ранковий огляд: {time}",
+    'btn_evening': "🌙 Вечірній підсумок: {time}",
+    'btn_timezone': "🕐 Часовий пояс: {tz}",
+    'btn_test': "🔔 Тест нагадувань",
+    'disabled': "🔕 вимкнено",
+
+    # Language selection
+    'choose_language': "🌐 <b>Оберіть мову / Choose language:</b>",
+    'language_changed': "✅ Мову змінено: {lang}",
+
+    # Morning
+    'morning_prompt': "🌅 <b>Час ранкового огляду:</b>\n\n<i>Бот надішле підсумок задач і звичок на день.</i>",
+    'morning_custom_prompt': "🌅 Введіть час ранкового огляду (ГГ:ХХ):",
+    'morning_other': "✏️ Інший час",
+    'morning_off': "🔕 Вимкнути",
+    'morning_set': "✅ Ранковий огляд: {time}",
+
+    # Evening
+    'evening_prompt': "🌙 <b>Час вечірнього підсумку:</b>\n\n<i>Бот надішле підсумок виконаних задач і звичок.</i>",
+    'evening_custom_prompt': "🌙 Введіть час вечірнього підсумку (ГГ:ХХ):",
+    'evening_other': "✏️ Інший час",
+    'evening_off': "🔕 Вимкнути",
+    'evening_set': "✅ Вечірній підсумок: {time}",
+
+    # Timezone
+    'timezone_prompt': "🕐 <b>Часовий пояс:</b>\n\n<i>Впливає на час нагадувань.</i>",
+    'timezone_set': "✅ Часовий пояс: {tz}",
+
+    # Test
+    'test_sent': "✅ Тестове повідомлення надіслано!",
+    'test_error': "❌ Помилка: {error}",
+
+    # Errors
+    'invalid_time': "❌ Невірний формат. Введіть час як ГГ:ХХ (наприклад, {example}):",
+    'invalid_time_value': "❌ Невірний час. Спробуйте ще:",
+}
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#                              COMMON
+# ═══════════════════════════════════════════════════════════════════════════════
+
+COMMON = {
+    'main_menu': "🏠 <b>Головне меню</b>",
+    'books_stub': "📚 <b>Книги</b>\n\n<i>В розробці...</i>",
+    'no_active_action': "Немає активної дії для скасування.",
+    'language_changed': "✅ Мову змінено на: {lang}",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -509,6 +617,12 @@ MENU = {
     'goals': "🎯 Цілі",
     'habits': "✅ Звички",
     'books': "📚 Книги",
+    'words': "🇩🇪 Словник",
+    'stats': "📊 Статистика",
     'today': "📅 Сьогодні",
     'settings': "⚙️ Налаштування",
+    'back': "◀️ Назад",
+    'back_menu': "◀️ До меню",
+    'yes': "✅ Так",
+    'no': "❌ Ні",
 }
